@@ -1,0 +1,160 @@
+.kpis {
+  display: grid;
+  grid-template-columns: 1.6fr repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+}
+
+.kpi-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+  font-size: 16px;
+  background: var(--violet-50);
+  color: var(--violet-600);
+}
+
+.kpi-icon.green {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.kpi-icon.orange {
+  background: var(--orange-bg);
+  color: var(--orange);
+}
+
+.kpi-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.kpi-value {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-value small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.kpi-hero {
+  justify-content: center;
+  color: #fff;
+  border: 0;
+  background: radial-gradient(circle at 85% 20%, rgba(255, 179, 217, 0.55) 0%, transparent 45%), var(--grad-brand);
+  box-shadow: var(--shadow-lg);
+}
+
+.kpi-hero .kpi-label,
+.kpi-hero .kpi-foot,
+.kpi-hero .kpi-value small {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.kpi-hero .kpi-value {
+  font-size: 28px;
+}
+
+.kpi-foot {
+  font-size: 12px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.search {
+  width: 300px;
+  max-width: 100%;
+}
+
+.row {
+  cursor: pointer;
+}
+
+.account-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--violet-50);
+  color: var(--violet-600);
+}
+
+.muted {
+  color: var(--text-2);
+}
+
+.hc-name {
+  margin-top: 6px;
+  font-size: 15px;
+}
+
+.hc-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.hc-btn {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.table-foot {
+  padding: 12px 20px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 1100px) {
+  .kpis {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .kpi-hero {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .search {
+    width: 100%;
+  }
+}
+
+.recent {
+  margin-top: 20px;
+}

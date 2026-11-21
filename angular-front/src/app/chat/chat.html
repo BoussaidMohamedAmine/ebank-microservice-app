@@ -1,31 +1,84 @@
-<div class="container p-3">
-  <div class="card">
-    <div class="card-header"><i class="bi bi-robot"></i> Ebank Assistant</div>
-    <div class="card-body chat-body">
-      @for (msg of messages(); track $index) {
-        <div class="d-flex mb-2" [class.justify-content-end]="msg.from === 'user'">
-          <div class="p-2 rounded chat-msg"
-               [class.bg-primary]="msg.from === 'user'"
-               [class.text-white]="msg.from === 'user'"
-               [class.bg-light]="msg.from === 'bot'">
-            {{ msg.content }}
+<div class="chat-page">
+  <section class="card chat">
+    <!-- En-tête -->
+    <header class="chat-head">
+      <div class="who">
+        <span class="orb orb-sm"></span>
+        <div>
+          <div class="who-name">Assistant E-Bank</div>
+          <div class="who-status"><span class="dot"></span> En ligne · Spring AI + MCP</div>
+        </div>
+      </div>
+      @if (messages().length) {
+        <button class="btn btn-ghost btn-sm" (click)="reset()"><i class="bi bi-plus-lg"></i> Nouvelle conversation</button>
+      }
+    </header>
+
+    <!-- Messages -->
+    <div class="chat-body" #scroller>
+      @if (!messages().length) {
+        <div class="welcome">
+          <div class="orb-stage">
+            <span class="orb orb-xl"></span>
+            <span class="bubble-hello">Bonjour !</span>
+          </div>
+          <h1 class="welcome-title">Votre assistant <span>intelligent</span><br />pour la banque</h1>
+          <p class="welcome-sub">Posez une question sur les clients ou les comptes : l'assistant interroge les micro-services pour vous répondre.</p>
+
+          <div class="suggestions">
+            @for (s of suggestions; track s.title) {
+              <button class="suggestion" (click)="send(s.prompt)">
+                <span class="sugg-icon"><i class="bi" [class]="s.icon"></i></span>
+                <span class="sugg-title">{{ s.title }}</span>
+                <span class="sugg-prompt">{{ s.prompt }}</span>
+              </button>
+            }
           </div>
         </div>
-      } @empty {
-        <p class="text-muted">Ask me something, e.g. "Show me the accounts of customer 1".</p>
-      }
-      @if (loading()) {
-        <div class="spinner-grow spinner-grow-sm text-secondary"></div>
+      } @else {
+        <div class="thread">
+          @for (m of messages(); track $index) {
+            @if (m.from === 'user') {
+              <div class="msg user">
+                <div class="bubble">{{ m.content }}</div>
+                <span class="meta">{{ m.at | date: 'HH:mm' }}</span>
+              </div>
+            } @else {
+              <div class="msg bot">
+                <span class="orb orb-xs"></span>
+                <div class="msg-col">
+                  <span class="meta">Assistant · {{ m.at | date: 'HH:mm' }}</span>
+                  <div class="bubble md" [class.error]="m.error" [innerHTML]="m.content | markdown"></div>
+                </div>
+              </div>
+            }
+          }
+          @if (loading()) {
+            <div class="msg bot">
+              <span class="orb orb-xs thinking"></span>
+              <div class="msg-col">
+                <span class="meta">Assistant réfléchit…</span>
+                <div class="bubble typing"><span></span><span></span><span></span></div>
+              </div>
+            </div>
+          }
+        </div>
       }
     </div>
-    <div class="card-footer">
-      <form class="d-flex" (ngSubmit)="send()">
-        <input class="form-control me-2" name="query" [(ngModel)]="query"
-               placeholder="Your question..." [disabled]="loading()" />
-        <button class="btn btn-primary" type="submit" [disabled]="loading()">
-          <i class="bi bi-send"></i>
-        </button>
-      </form>
-    </div>
-  </div>
+
+    <!-- Saisie -->
+    <form class="composer" (ngSubmit)="send()">
+      <textarea
+        name="query"
+        rows="1"
+        [(ngModel)]="query"
+        (keydown)="onKeydown($event)"
+        placeholder="Écrivez votre message…"
+        [disabled]="loading()"
+      ></textarea>
+      <button class="send" type="submit" [disabled]="loading() || !query.trim()" aria-label="Envoyer">
+        <i class="bi bi-send-fill"></i>
+      </button>
+    </form>
+  </section>
 </div>

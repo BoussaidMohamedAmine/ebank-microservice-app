@@ -1,0 +1,299 @@
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.back:hover {
+  color: var(--violet-600);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.skeleton-card {
+  height: 320px;
+  padding: 20px;
+}
+
+/* ---------- Carte bancaire ---------- */
+.bank-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px 26px;
+  min-height: 220px;
+  border-radius: var(--radius-lg);
+  color: #fff;
+  background: radial-gradient(circle at 90% 10%, rgba(255, 179, 217, 0.6) 0%, transparent 40%),
+    radial-gradient(circle at 0% 100%, rgba(139, 108, 255, 0.9) 0%, transparent 50%), var(--grad-brand);
+  box-shadow: var(--shadow-lg);
+}
+
+.bank-card.green {
+  background: radial-gradient(circle at 90% 10%, rgba(167, 243, 208, 0.55) 0%, transparent 40%),
+    linear-gradient(135deg, #7c5cff 0%, #4f46e5 50%, #0ea5a4 100%);
+}
+
+.bank-card::after {
+  content: "";
+  position: absolute;
+  right: -60px;
+  bottom: -80px;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  border: 30px solid rgba(255, 255, 255, 0.08);
+}
+
+.bc-top,
+.bc-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.bc-brand {
+  font-weight: 700;
+  display: flex;
+  gap: 8px;
+}
+
+.bc-type {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.bc-chip {
+  width: 42px;
+  height: 30px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #ffe9b0, #e7c56b);
+}
+
+.bc-number {
+  font-family: var(--mono);
+  font-size: 18px;
+  letter-spacing: 0.12em;
+}
+
+.bc-label {
+  display: block;
+  font-size: 11px;
+  opacity: 0.75;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.bc-balance {
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.bc-balance small {
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+.bc-holder {
+  text-align: right;
+  font-weight: 500;
+}
+
+/* ---------- Informations ---------- */
+.info {
+  margin: 0;
+  padding: 4px 20px;
+}
+
+.info > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.info > div:last-child {
+  border-bottom: 0;
+}
+
+.info dt {
+  color: var(--muted);
+}
+
+.info dd {
+  margin: 0;
+  text-align: right;
+  min-width: 0;
+}
+
+.id-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.id-row .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Profil ---------- */
+.profile {
+  overflow: hidden;
+}
+
+.profile-banner {
+  height: 90px;
+  background: var(--grad-soft);
+}
+
+.profile-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 0 20px 22px;
+  margin-top: -38px;
+}
+
+.profile-body app-avatar {
+  border: 4px solid var(--surface);
+  border-radius: 50%;
+}
+
+.profile-name {
+  margin-top: 10px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.profile-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--text-2);
+}
+
+.profile-btn {
+  margin-top: 16px;
+  width: 100%;
+}
+
+/* ---------- Liste des autres comptes ---------- */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+}
+
+.list a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--text);
+}
+
+.list a:hover {
+  background: var(--violet-50);
+}
+
+.list-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--violet-50);
+  color: var(--violet-600);
+}
+
+.list-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.list-title {
+  font-weight: 500;
+}
+
+.list-empty {
+  padding: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+@media (max-width: 960px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Formulaire d'opération ---------- */
+.op-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 20px 20px;
+}
+
+.modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mode.active.credit { border-color: var(--green); background: var(--green-bg); color: var(--green); }
+.mode.active.debit { border-color: var(--red); background: var(--red-bg); color: var(--red); }
+.mode.active.transfer { border-color: var(--violet-400); background: var(--violet-50); color: var(--violet-700); }
+
+.op-form .hint {
+  margin: -6px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.mono-input {
+  font-family: var(--mono);
+  font-size: 13px;
+}

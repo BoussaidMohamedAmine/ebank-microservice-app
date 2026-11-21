@@ -1,0 +1,258 @@
+.search {
+  width: 300px;
+  max-width: 100%;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.layout.with-panel {
+  grid-template-columns: minmax(0, 1fr) 380px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 16px;
+}
+
+.skeleton-card {
+  height: 250px;
+  padding: 16px;
+}
+
+/* ---------- Carte client ---------- */
+.customer {
+  padding: 0;
+  overflow: hidden;
+  text-align: center;
+  cursor: pointer;
+  font: inherit;
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+
+.customer:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
+
+.customer:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.customer.active {
+  border-color: var(--violet-400);
+  box-shadow: var(--ring);
+}
+
+.customer-banner {
+  display: block;
+  height: 72px;
+  background: var(--grad-soft);
+}
+
+.customer.active .customer-banner {
+  background: radial-gradient(circle at 80% 20%, rgba(255, 179, 217, 0.7), transparent 50%), var(--grad-brand);
+}
+
+.customer-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 16px 18px;
+  margin-top: -32px;
+}
+
+.customer-body app-avatar {
+  border: 4px solid var(--surface);
+  border-radius: 50%;
+  margin-bottom: 6px;
+}
+
+.customer-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.customer-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.customer-stats > span + span {
+  border-left: 1px solid var(--border);
+}
+
+.stat-value {
+  display: block;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- Panneau détail ---------- */
+.panel {
+  position: sticky;
+  top: 24px;
+  overflow: hidden;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-total {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 16px 18px 6px;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--grad-soft);
+}
+
+.panel-total-value {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-total-value small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.acc-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+}
+
+.acc-list a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  color: var(--text);
+}
+
+.acc-list a:hover {
+  background: var(--violet-50);
+}
+
+.acc-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--violet-50);
+  color: var(--violet-600);
+}
+
+.acc-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.chev {
+  color: var(--muted);
+}
+
+.acc-empty {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+}
+
+@media (max-width: 1100px) {
+  .layout.with-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .panel {
+    position: static;
+    order: -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .search {
+    width: 100%;
+  }
+}
+
+/* ---------- Création / ouverture de compte ---------- */
+.head-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.notice {
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.notice span {
+  flex: 1;
+}
+
+.close-notice {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.open-account {
+  padding: 4px 18px 18px;
+}
+
+.full {
+  width: 100%;
+}
+
+.oa-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oa-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--muted);
+}

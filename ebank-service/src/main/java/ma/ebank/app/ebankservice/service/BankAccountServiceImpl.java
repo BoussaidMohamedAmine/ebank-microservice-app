@@ -1,8 +1,8 @@
 package ma.ebank.app.ebankservice.service;
 
 import ma.ebank.app.ebankservice.entities.BankAccount;
+import ma.ebank.app.ebankservice.exceptions.BusinessException;
 import ma.ebank.app.ebankservice.feign.CustomerRestClient;
-import ma.ebank.app.ebankservice.model.Customer;
 import ma.ebank.app.ebankservice.repository.BankAccountRepository;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
@@ -16,14 +16,13 @@ import java.util.UUID;
 @Service
 @Transactional
 public class BankAccountServiceImpl implements BankAccountService {
-    private BankAccountRepository bankAccountRepository;
-    private CustomerRestClient customerRestClient;
+    private final BankAccountRepository bankAccountRepository;
+    private final CustomerRestClient customerRestClient;
 
-     public BankAccountServiceImpl(BankAccountRepository bankAccountRepository , CustomerRestClient customerRestClient) {
-         this.bankAccountRepository = bankAccountRepository;
-         this.customerRestClient = customerRestClient;
+    public BankAccountServiceImpl(BankAccountRepository bankAccountRepository, CustomerRestClient customerRestClient) {
+        this.bankAccountRepository = bankAccountRepository;
+        this.customerRestClient = customerRestClient;
     }
-
 
     @Override
     @McpTool(description = "get all Bank account")
@@ -32,32 +31,31 @@ public class BankAccountServiceImpl implements BankAccountService {
     }
 
     @Override
-    @McpTool(description = "")
-    public List<BankAccount> findByCustomerId(Long customerId) {
+    @McpTool(description = "Liste les comptes bancaires d'un client à partir de son identifiant")
+    public List<BankAccount> findByCustomerId(@McpToolParam(description = "identifiant du client") Long customerId) {
         return bankAccountRepository.findByCustomerId(customerId);
     }
 
     @Override
     @McpTool(description = "Get a Bank account by id ")
     public BankAccount getBankAccountById(@McpToolParam(description = "bank account id") String bankAccountId) {
-          BankAccount bankAccount = bankAccountRepository.findById(bankAccountId)
-                .orElseThrow(() -> new RuntimeException("Account not found!") );
-           bankAccount.setCustomer(
-                   customerRestClient.getCustomerById(bankAccount.getCustomerId()));
+        BankAccount bankAccount = bankAccountRepository.findById(bankAccountId)
+                .orElseThrow(() -> BusinessException.notFound("Compte introuvable : " + bankAccountId));
+        bankAccount.setCustomer(customerRestClient.getCustomerById(bankAccount.getCustomerId()));
         return bankAccount;
     }
 
     @Override
     @McpTool(description = "save Bank Account")
-    public BankAccount saveBankAccount(@McpToolParam(description = "bank account to save (balance , type , customer id )") BankAccount bankAccount) {
-         try{
-             Customer customer = customerRestClient.getCustomerById(bankAccount.getCustomerId());
-             bankAccount.setId(UUID.randomUUID().toString());
-             bankAccount.setCreatedAt(new Date());
-             return this.bankAccountRepository.save(bankAccount);
-         } catch (Exception e){
-            throw new RuntimeException(e.getMessage());
-         }
-
+    public BankAccount saveBankAccount(
+            @McpToolParam(description = "bank account to save (balance , type , customer id )") BankAccount bankAccount) {
+        if (bankAccount.getCustomerId() == null) throw BusinessException.badRequest("customerId obligatoire");
+        // Vérifie que le client existe (fallback "NoName" si customer-service est indisponible)
+        customerRestClient.getCustomerById(bankAccount.getCustomerId());
+        bankAccount.setId(UUID.randomUUID().toString());
+        bankAccount.setCreatedAt(new Date());
+        if (bankAccount.getBalance() == null) bankAccount.setBalance(0.0);
+        bankAccount.setCustomer(null);
+        return this.bankAccountRepository.save(bankAccount);
     }
 }

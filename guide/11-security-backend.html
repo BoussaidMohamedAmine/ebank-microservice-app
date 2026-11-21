@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 11 · Authentification JWT (back-end) · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Authentification JWT (back-end)</h1>
+  <p class="lead">Ajouter une connexion, deux rôles (administrateur et client) et des règles d'accès vérifiées par chaque micro-service, grâce à un nouveau service <code>auth-service</code> et aux tokens JWT.</p>
+
+  <h2>Les règles à mettre en place</h2>
+  <table>
+    <thead><tr><th>Action</th><th>Administrateur</th><th>Client</th></tr></thead>
+    <tbody>
+      <tr><td>Voir tous les comptes, tous les clients, toutes les opérations</td><td>✅</td><td>❌</td></tr>
+      <tr><td>Créer un client, ses identifiants, ouvrir un compte</td><td>✅</td><td>❌</td></tr>
+      <tr><td>Créditer, débiter, faire un virement</td><td>❌ (consultation seulement)</td><td>✅ depuis <strong>ses</strong> comptes uniquement</td></tr>
+      <tr><td>Utiliser l'assistant IA (<code>/chat</code>)</td><td>✅</td><td>❌</td></tr>
+      <tr><td>Voir <strong>ses</strong> comptes, <strong>sa</strong> fiche, <strong>ses</strong> opérations</td><td>✅ (tout)</td><td>✅ (les siens uniquement)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Comprendre avant de coder</h2>
+  <h3>Authentification et autorisation</h3>
+  <ul>
+    <li><strong>Authentification</strong> : « qui es-tu ? » — vérifier l'identifiant et le mot de passe.</li>
+    <li><strong>Autorisation</strong> : « as-tu le droit ? » — vérifier le rôle, ou que la donnée t'appartient.</li>
+  </ul>
+
+  <h3>Qu'est-ce qu'un JWT ?</h3>
+  <p>Un <strong>JSON Web Token</strong> est une chaîne en trois parties séparées par des points : <code>en-tête.contenu.signature</code>. Le contenu (les <em>claims</em>) est simplement encodé en Base64 — lisible par tous — mais la <strong>signature</strong> garantit qu'il n'a pas été modifié.</p>
+  <script type="text/x-code" data-lang="json" data-file="Contenu décodé du token d'Amine">
+    {
+      "iss": "auth-service",
+      "sub": "amine",
+      "iat": 1795700000,
+      "exp": 1795728800,
+      "roles": ["CLIENT"],
+      "name": "Amine",
+      "customerId": 2
+    }
+  </script>
+  <table>
+    <thead><tr><th>Claim</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>sub</code></td><td>L'utilisateur (identifiant)</td></tr>
+      <tr><td><code>exp</code></td><td>Date d'expiration (8 h après la connexion) : après, le token est refusé</td></tr>
+      <tr><td><code>roles</code></td><td>Le rôle, transformé en autorité Spring <code>ROLE_CLIENT</code> / <code>ROLE_ADMIN</code></td></tr>
+      <tr><td><code>customerId</code></td><td>Le client associé : sert à vérifier qu'il ne lit que ses propres données</td></tr>
+    </tbody>
+  </table>
+  <div class="callout warning">
+    <i class="bi bi-eye"></i>
+    <div><strong>Lisible ≠ modifiable</strong><p>Ne mettez jamais de secret dans un JWT (mot de passe, données sensibles) : tout le monde peut le décoder, par exemple sur jwt.io. Mais si quelqu'un change <code>"customerId": 2</code> en <code>1</code>, la signature ne correspond plus et le service rejette le token (401).</p></div>
+  </div>
+
+  <h3>Signature HS256 avec un secret partagé</h3>
+  <p><code>auth-service</code> signe chaque token avec une clé secrète (<code>JWT_SECRET</code>, algorithme HMAC-SHA256). Les autres services connaissent la même clé et peuvent donc <strong>vérifier</strong> un token seuls, sans appeler <code>auth-service</code> à chaque requête : c'est rapide et <em>sans état</em> (aucune session côté serveur).</p>
+
+  <h3>Le parcours complet</h3>
+  <ol class="flow">
+    <li><span>Le front envoie <code>POST /AUTH-SERVICE/auth/login</code> avec <code>{username, password}</code>.</span></li>
+    <li><span><code>auth-service</code> compare le mot de passe avec le hash BCrypt en base, puis signe un JWT.</span></li>
+    <li><span>Le front stocke le token et l'ajoute à chaque requête : <code>Authorization: Bearer eyJhbGci…</code>.</span></li>
+    <li><span>La gateway transmet l'en-tête tel quel au service concerné.</span></li>
+    <li><span>Le service vérifie la signature et l'expiration (sinon <strong>401</strong>), puis le rôle et la propriété de la donnée (sinon <strong>403</strong>).</span></li>
+  </ol>
+
+  <div class="callout">
+    <i class="bi bi-info-circle"></i>
+    <div><strong>Et Keycloak ?</strong><p>Keycloak est un serveur d'identité complet (OAuth2/OpenID Connect) très utilisé en entreprise. Il apporte beaucoup (SSO, gestion des utilisateurs, MFA) mais ajoute un serveur lourd et une configuration importante. Un service maison montre ici tous les mécanismes de façon explicite. Les services étant des <em>resource servers</em> standard, passer à Keycloak plus tard ne changerait que la façon de vérifier la signature.</p></div>
+  </div>
+
+  <h2>Partie 1 — Le service auth-service</h2>
+  <ol class="steps">
+    <li>
+      <h3>Créer le projet</h3>
+      <p>Nouveau projet Spring Boot (port <strong>8084</strong>) avec : <em>Spring Web</em>, <em>Spring Data JPA</em>, <em>Validation</em>, <em>OAuth2 Resource Server</em>, <em>Eureka Client</em>, <em>Actuator</em>, <em>PostgreSQL</em>, <em>H2</em>, <em>Lombok</em>.</p>
+      <script type="text/x-code" data-lang="xml" data-file="auth-service/pom.xml (dépendance clé)">
+        <!-- Émission (JwtEncoder) et vérification (JwtDecoder) des tokens JWT -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+        </dependency>
+      </script>
+      <p>Avec Spring Boot 4, ce starter s'appelle <code>spring-boot-starter-security-oauth2-resource-server</code> ; il embarque Spring Security et la librairie Nimbus JOSE pour créer et lire les JWT.</p>
+      <script type="text/x-code" data-lang="ini" data-file="auth-service/src/main/resources/application.properties (extrait)">
+        spring.application.name=auth-service
+        server.port=8084
+        spring.datasource.url=${DB_URL:jdbc:h2:mem:auth-db}
+
+        # Secret partagé avec les autres services (HS256 : 32 caractères minimum)
+        jwt.secret=${JWT_SECRET:ebank-dev-secret-change-me-0123456789abcdef}
+        jwt.expiration-hours=8
+      </script>
+    </li>
+    <li>
+      <h3>L'utilisateur et son rôle</h3>
+      <script type="text/x-code" data-lang="java" data-file="entities/AppUser.java">
+        @Entity
+        @Table(name = "app_users")
+        @Data @NoArgsConstructor @AllArgsConstructor @Builder
+        public class AppUser {
+            @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+            private Long id;
+
+            @Column(unique = true, nullable = false)
+            private String username;
+
+            @JsonIgnore                       // jamais renvoyé dans le JSON
+            @Column(nullable = false)
+            private String password;          // hash BCrypt, jamais le mot de passe en clair
+
+            @Enumerated(EnumType.STRING)
+            @Column(nullable = false)
+            private Role role;                // ADMIN ou CLIENT
+
+            private Long customerId;          // fiche de customer-service ; null pour un admin
+            private String fullName;
+        }
+      </script>
+      <p>Le lien entre un compte de connexion et une fiche client se fait par <code>customerId</code> : les deux services restent indépendants (pas de clé étrangère entre bases).</p>
+    </li>
+    <li>
+      <h3>La configuration de sécurité</h3>
+      <script type="text/x-code" data-lang="java" data-file="security/SecurityConfig.java">
+        @Configuration
+        public class SecurityConfig {
+            private final SecretKey key;
+
+            public SecurityConfig(@Value("${jwt.secret}") String secret) {
+                this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+            }
+
+            @Bean
+            SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+                return http
+                        .csrf(AbstractHttpConfigurer::disable)
+                        .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                        .authorizeHttpRequests(auth -> auth
+                                .requestMatchers(HttpMethod.POST, "/auth/login").permitAll()
+                                .requestMatchers("/actuator/**").permitAll()
+                                .requestMatchers("/auth/users/**").hasRole("ADMIN")
+                                .anyRequest().authenticated())
+                        .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(jwtAuthenticationConverter())))
+                        .build();
+            }
+
+            @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
+
+            @Bean JwtEncoder jwtEncoder() { return new NimbusJwtEncoder(new ImmutableSecret<>(key)); }
+
+            @Bean JwtDecoder jwtDecoder() {
+                return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+            }
+
+            /** "roles": ["ADMIN"]  ->  autorité ROLE_ADMIN (utilisée par hasRole("ADMIN")) */
+            private JwtAuthenticationConverter jwtAuthenticationConverter() {
+                JwtGrantedAuthoritiesConverter roles = new JwtGrantedAuthoritiesConverter();
+                roles.setAuthoritiesClaimName("roles");
+                roles.setAuthorityPrefix("ROLE_");
+                JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+                converter.setJwtGrantedAuthoritiesConverter(roles);
+                return converter;
+            }
+        }
+      </script>
+      <table>
+        <thead><tr><th>Élément</th><th>Explication</th></tr></thead>
+        <tbody>
+          <tr><td><code>csrf().disable()</code></td><td>La protection CSRF vise les cookies de session ; avec un token dans l'en-tête <code>Authorization</code>, elle est inutile.</td></tr>
+          <tr><td><code>STATELESS</code></td><td>Aucune session HTTP : chaque requête doit porter son token.</td></tr>
+          <tr><td><code>authorizeHttpRequests</code></td><td>Règles évaluées dans l'ordre : la première qui correspond s'applique.</td></tr>
+          <tr><td><code>BCryptPasswordEncoder</code></td><td>Hache les mots de passe avec un sel aléatoire ; volontairement lent pour freiner les attaques par force brute.</td></tr>
+          <tr><td><code>JwtEncoder</code> / <code>JwtDecoder</code></td><td>Signer les tokens (login) / vérifier ceux reçus (<code>/auth/me</code>, <code>/auth/users</code>).</td></tr>
+        </tbody>
+      </table>
+    </li>
+    <li>
+      <h3>L'endpoint de connexion</h3>
+      <script type="text/x-code" data-lang="java" data-file="controllers/AuthController.java (login)">
+        @PostMapping("/login")
+        public LoginResponse login(@Valid @RequestBody LoginRequest request) {
+            AppUser user = userRepository.findByUsername(request.username().trim())
+                    .filter(u -> passwordEncoder.matches(request.password(), u.getPassword()))
+                    // Même message que l'utilisateur existe ou non : on ne révèle pas les identifiants valides
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                            "Identifiant ou mot de passe incorrect"));
+
+            Instant now = Instant.now();
+            Instant expiresAt = now.plus(expirationHours, ChronoUnit.HOURS);
+            JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
+                    .issuer("auth-service")
+                    .subject(user.getUsername())
+                    .issuedAt(now)
+                    .expiresAt(expiresAt)
+                    .claim("roles", List.of(user.getRole().name()))
+                    .claim("name", user.getFullName() != null ? user.getFullName() : user.getUsername());
+            if (user.getCustomerId() != null) claims.claim("customerId", user.getCustomerId());
+
+            String token = jwtEncoder.encode(JwtEncoderParameters.from(
+                    JwsHeader.with(MacAlgorithm.HS256).build(), claims.build())).getTokenValue();
+            return new LoginResponse(token, "Bearer", expiresAt.getEpochSecond() - now.getEpochSecond(), UserInfo.of(user));
+        }
+      </script>
+      <ul>
+        <li><code>passwordEncoder.matches(clair, hash)</code> : on ne « déchiffre » jamais un hash BCrypt, on recalcule et on compare.</li>
+        <li>La réponse contient le token <strong>et</strong> les informations de l'utilisateur (rôle, <code>customerId</code>) : le front sait immédiatement quel espace afficher.</li>
+      </ul>
+      <script type="text/x-code" data-lang="json" data-file="Réponse de POST /auth/login">
+        {
+          "accessToken": "eyJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJhdXRoLXNlcnZpY2Ui...",
+          "tokenType": "Bearer",
+          "expiresIn": 28800,
+          "user": { "id": 3, "username": "amine", "role": "CLIENT", "customerId": 2, "fullName": "Amine" }
+        }
+      </script>
+    </li>
+    <li>
+      <h3>Créer les identifiants d'un client (ADMIN)</h3>
+      <script type="text/x-code" data-lang="java" data-file="controllers/AuthController.java (createUser)">
+        @PostMapping("/users")
+        @ResponseStatus(HttpStatus.CREATED)
+        public UserInfo createUser(@Valid @RequestBody CreateUserRequest request) {
+            String username = request.username().trim().toLowerCase();
+            if (userRepository.existsByUsername(username)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "L'identifiant « " + username + " » est déjà utilisé");
+            }
+            if (request.role() == Role.CLIENT && request.customerId() == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Un utilisateur CLIENT doit être rattaché à un client (customerId)");
+            }
+            AppUser user = userRepository.save(AppUser.builder()
+                    .username(username)
+                    .password(passwordEncoder.encode(request.password()))
+                    .role(request.role())
+                    .customerId(request.role() == Role.CLIENT ? request.customerId() : null)
+                    .fullName(request.fullName())
+                    .build());
+            return UserInfo.of(user);
+        }
+      </script>
+      <p><strong>409 Conflict</strong> est le code HTTP adapté à « cette ressource existe déjà ».</p>
+    </li>
+    <li>
+      <h3>Les comptes de démonstration</h3>
+      <script type="text/x-code" data-lang="java" data-file="AuthServiceApplication.java">
+        @Bean
+        CommandLineRunner seedUsers(AppUserRepository users, PasswordEncoder encoder) {
+            return args -> {
+                if (users.count() > 0) return;
+                users.save(AppUser.builder().username("admin").password(encoder.encode("admin123"))
+                        .role(Role.ADMIN).fullName("Administrateur").build());
+                String[] names = {"Mohammed", "Amine", "Yassine"};
+                for (int i = 0; i < names.length; i++) {
+                    users.save(AppUser.builder().username(names[i].toLowerCase()).password(encoder.encode("1234"))
+                            .role(Role.CLIENT).customerId((long) (i + 1)).fullName(names[i]).build());
+                }
+            };
+        }
+      </script>
+      <table>
+        <thead><tr><th>Identifiant</th><th>Mot de passe</th><th>Rôle</th><th>customerId</th></tr></thead>
+        <tbody>
+          <tr><td><code>admin</code></td><td><code>admin123</code></td><td>ADMIN</td><td>—</td></tr>
+          <tr><td><code>mohammed</code> / <code>amine</code> / <code>yassine</code></td><td><code>1234</code></td><td>CLIENT</td><td>1 / 2 / 3</td></tr>
+        </tbody>
+      </table>
+    </li>
+  </ol>
+
+  <h2>Partie 2 — Protéger les services métier</h2>
+  <ol class="steps">
+    <li>
+      <h3>Chaque service devient un « resource server »</h3>
+      <p><code>customer-service</code>, <code>ebank-service</code> et <code>ebank-bot</code> reçoivent la même dépendance et le même secret :</p>
+      <script type="text/x-code" data-lang="xml" data-file="pom.xml">
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+        </dependency>
+      </script>
+      <script type="text/x-code" data-lang="ini" data-file="application.properties">
+        jwt.secret=${JWT_SECRET:ebank-dev-secret-change-me-0123456789abcdef}
+      </script>
+      <div class="callout warning">
+        <i class="bi bi-exclamation-triangle"></i>
+        <div><strong>Dès que Spring Security est présent…</strong><p>…tous les endpoints sont protégés par défaut. Il faut donc déclarer explicitement ce qui reste public (santé, MCP, Swagger).</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Les règles d'ebank-service</h3>
+      <script type="text/x-code" data-lang="java" data-file="ebank-service/.../security/SecurityConfig.java">
+        .authorizeHttpRequests(auth -> auth
+                // Public : outils MCP (agent IA), santé, documentation, console H2
+                .requestMatchers("/mcp/**", "/actuator/**", "/swagger-ui/**", "/swagger-ui.html",
+                        "/v3/api-docs/**", "/h2-console/**").permitAll()
+                // Lecture d'un compte ou de ses opérations : tout utilisateur connecté,
+                // la propriété est vérifiée dans le controller
+                .requestMatchers(HttpMethod.GET, "/accounts/{id}", "/accounts/{id}/operations",
+                        "/accounts/customer/{id}", "/me/**").authenticated()
+                // Opérations : réservées aux clients (sur leurs propres comptes, vérifié dans le controller)
+                .requestMatchers(HttpMethod.POST, "/accounts/{id}/credit", "/accounts/{id}/debit",
+                        "/accounts/transfer").hasRole("CLIENT")
+                // Tout le reste (consultation globale, ouverture de compte) : administrateur
+                .anyRequest().hasRole("ADMIN"))
+        .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(jwtAuthenticationConverter())))
+      </script>
+      <table>
+        <thead><tr><th>Règle</th><th>Effet</th></tr></thead>
+        <tbody>
+          <tr><td><code>permitAll()</code></td><td>Sans token : MCP (réseau interne), santé, documentation.</td></tr>
+          <tr><td><code>GET … authenticated()</code></td><td>Lecture ouverte aux deux rôles ; le controller vérifie ensuite que la donnée appartient bien au client.</td></tr>
+          <tr><td><code>POST … hasRole("CLIENT")</code></td><td>Crédit, débit, virement : un administrateur reçoit <strong>403</strong>, il ne fait que consulter.</td></tr>
+          <tr><td><code>anyRequest().hasRole("ADMIN")</code></td><td>Liste de tous les comptes, toutes les opérations, ouverture de compte.</td></tr>
+        </tbody>
+      </table>
+      <p>L'ordre compte : Spring applique la <strong>première</strong> règle qui correspond. Le <code>JwtDecoder</code> (même code que dans <code>auth-service</code>) vérifie signature et expiration. <code>customer-service</code> suit le même modèle : <code>GET /customers/{id}</code> pour un utilisateur connecté, le reste pour l'admin.</p>
+    </li>
+    <li>
+      <h3>« Ce compte est-il à toi ? » — le contrôle de propriété</h3>
+      <p>Un rôle ne suffit pas : un client a le droit de lire <em>un</em> compte, mais seulement le sien. Ce contrôle se fait dans le code, avec l'identité du token :</p>
+      <script type="text/x-code" data-lang="java" data-file="security/CurrentUser.java">
+        public final class CurrentUser {
+
+            public static boolean isAdmin() {
+                Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+                return auth != null && auth.getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+            }
+
+            /** Claim "customerId" du token (null pour un administrateur). */
+            public static Long customerId() {
+                Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+                if (auth instanceof JwtAuthenticationToken token
+                        && token.getToken().getClaim("customerId") instanceof Number n) {
+                    return n.longValue();
+                }
+                return null;
+            }
+
+            /** LECTURE : un administrateur accède à tout ; un client uniquement à ses propres données. */
+            public static void checkCustomerAccess(Long customerId) {
+                if (!isAdmin() && !Objects.equals(customerId(), customerId)) {
+                    throw new AccessDeniedException("Accès refusé : ces données appartiennent à un autre client");
+                }
+            }
+
+            /** OPÉRATIONS : seul le client titulaire du compte peut agir (l'administrateur ne fait que consulter). */
+            public static void checkAccountOwner(Long accountCustomerId) {
+                Long me = customerId();
+                if (me == null || !me.equals(accountCustomerId)) {
+                    throw new AccessDeniedException("Opération refusée : seul le titulaire du compte peut effectuer une opération");
+                }
+            }
+        }
+      </script>
+      <p>Deux contrôles différents, car les règles diffèrent :</p>
+      <table>
+        <thead><tr><th>Méthode</th><th>Utilisée pour</th><th>Administrateur</th><th>Client</th></tr></thead>
+        <tbody>
+          <tr><td><code>checkCustomerAccess</code></td><td>Lire un compte, une fiche, un historique</td><td>✅ toujours</td><td>✅ si c'est le sien</td></tr>
+          <tr><td><code>checkAccountOwner</code></td><td>Créditer, débiter, virement (compte source)</td><td>❌ jamais</td><td>✅ si c'est le sien</td></tr>
+        </tbody>
+      </table>
+      <script type="text/x-code" data-lang="java" data-file="controllers/EbankRestController.java (extrait)">
+        @GetMapping("/accounts/{id}")
+        public BankAccount getBankAccountById(@PathVariable String id) {
+            BankAccount account = bankAccountService.getBankAccountById(id);
+            CurrentUser.checkCustomerAccess(account.getCustomerId());   // 403 si ce n'est pas le sien
+            return account;
+        }
+
+        /** CLIENT : ses propres comptes, sans avoir à connaître son id */
+        @GetMapping("/me/accounts")
+        public List<BankAccount> myAccounts() {
+            Long customerId = CurrentUser.customerId();
+            if (customerId == null) throw new AccessDeniedException("Aucun client associé à cet utilisateur");
+            return bankAccountService.findByCustomerId(customerId);
+        }
+      </script>
+      <script type="text/x-code" data-lang="java" data-file="controllers/OperationRestController.java (virement)">
+        @PostMapping("/accounts/transfer")
+        @ResponseStatus(HttpStatus.CREATED)
+        public List<AccountOperation> transfer(@Valid @RequestBody TransferRequest request) {
+            // Le compte SOURCE doit appartenir au client connecté ; la destination peut être n'importe quel compte
+            CurrentUser.checkAccountOwner(operationService.ownerOf(request.fromAccountId()));
+            return operationService.transfer(request.fromAccountId(), request.toAccountId().trim(),
+                    request.amount(), request.description());
+        }
+      </script>
+      <p>Un client peut donc faire un virement vers un autre client (comme dans une vraie banque), mais jamais <em>depuis</em> le compte de quelqu'un d'autre. Un compte destinataire inexistant renvoie 404.</p>
+      <div class="callout danger">
+        <i class="bi bi-shield-exclamation"></i>
+        <div><strong>Ne jamais faire confiance au front</strong><p>Le front masque les écrans d'administration aux clients, mais c'est seulement du confort. Un utilisateur peut appeler l'API à la main : seule la vérification côté serveur protège réellement les données. Les endpoints <code>/me/...</code> utilisent l'identité du token, jamais un id envoyé par le client.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Feign : relayer le token entre services</h3>
+      <p><code>ebank-service</code> appelle <code>customer-service</code> (protégé) pour obtenir le titulaire d'un compte. Deux cas :</p>
+      <ul>
+        <li><strong>L'appel vient d'un utilisateur</strong> : on relaie son token, ses droits s'appliquent (un client ne peut lire que sa fiche).</li>
+        <li><strong>L'appel est interne</strong> (données de démo au démarrage, outils MCP appelés par l'agent IA) : il n'y a pas de requête entrante, donc on signe un <strong>token de service</strong> valable 5 minutes.</li>
+      </ul>
+      <script type="text/x-code" data-lang="java" data-file="security/FeignAuthConfig.java">
+        @Configuration
+        public class FeignAuthConfig {
+            private final JwtEncoder encoder;
+
+            public FeignAuthConfig(@Value("${jwt.secret}") String secret) {
+                SecretKeySpec key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+                this.encoder = new NimbusJwtEncoder(new ImmutableSecret<>(key));
+            }
+
+            @Bean
+            RequestInterceptor bearerTokenInterceptor() {
+                return template -> {
+                    String incoming = null;
+                    if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+                        incoming = attrs.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
+                    }
+                    template.header(HttpHeaders.AUTHORIZATION, incoming != null ? incoming : "Bearer " + serviceToken());
+                };
+            }
+
+            private String serviceToken() {
+                Instant now = Instant.now();
+                JwtClaimsSet claims = JwtClaimsSet.builder()
+                        .issuer("ebank-service").subject("ebank-service")
+                        .issuedAt(now).expiresAt(now.plusSeconds(300))
+                        .claim("roles", List.of("ADMIN"))
+                        .build();
+                return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                        .getTokenValue();
+            }
+        }
+      </script>
+      <p>Un <code>RequestInterceptor</code> déclaré comme bean s'applique à <strong>tous</strong> les clients Feign. <code>RequestContextHolder</code> donne accès à la requête HTTP en cours (s'il y en a une).</p>
+    </li>
+    <li>
+      <h3>L'assistant IA réservé aux administrateurs</h3>
+      <script type="text/x-code" data-lang="java" data-file="ebank-bot/.../controllers/EbankChatbotController.java">
+        @GetMapping(value = "/chat", produces = MediaType.TEXT_PLAIN_VALUE)
+        public String chat(@RequestParam(name = "query", defaultValue = "Bonjour") Prompt query,
+                           @AuthenticationPrincipal Jwt jwt) {
+            String conversationId = jwt != null ? "web-" + jwt.getSubject() : "RestApi";
+            return ebankAiAgent.chat(query, conversationId);
+        }
+      </script>
+      <ul>
+        <li>Dans la configuration de sécurité du bot : <code>.anyRequest().hasRole("ADMIN")</code>. Sans cela, un client pourrait demander à l'IA les comptes des autres clients.</li>
+        <li><code>@AuthenticationPrincipal Jwt jwt</code> injecte le token vérifié : chaque administrateur a désormais <strong>sa propre mémoire</strong> de conversation (<code>web-admin</code>…).</li>
+        <li>Telegram et Discord ne passent pas par HTTP : ils ne sont pas concernés.</li>
+      </ul>
+      <div class="callout warning">
+        <i class="bi bi-diagram-3"></i>
+        <div><strong>Les endpoints /mcp restent publics</strong><p>L'agent appelle <code>/mcp</code> sans token d'utilisateur. C'est acceptable dans le réseau interne Docker, mais en production il faudrait ne pas publier les ports des services (seuls la gateway et le front exposés) ou protéger <code>/mcp</code> par un token de service.</p></div>
+      </div>
+    </li>
+  </ol>
+
+  <h2>Tester les règles</h2>
+  <script type="text/x-code" data-lang="bash">
+    G=http://localhost:9999
+    login() { curl -s -X POST $G/AUTH-SERVICE/auth/login -H "Content-Type: application/json" \
+              -d "{\"username\":\"$1\",\"password\":\"$2\"}" | sed 's/.*"accessToken":"\([^"]*\)".*/\1/'; }
+    ADMIN=$(login admin admin123)
+    CLIENT=$(login amine 1234)
+
+    curl -i $G/EBANK-SERVICE/accounts                                         # 401 : pas de token
+    curl -i -H "Authorization: Bearer $CLIENT" $G/EBANK-SERVICE/accounts      # 403 : réservé à l'admin
+    curl    -H "Authorization: Bearer $CLIENT" $G/EBANK-SERVICE/me/accounts   # 200 : ses comptes
+    curl -i -H "Authorization: Bearer $CLIENT" $G/CUSTOMER-SERVICE/customers/1  # 403 : pas sa fiche
+    curl    -H "Authorization: Bearer $ADMIN"  $G/EBANK-SERVICE/operations    # 200 : l'admin consulte
+
+    # Opérations : le client sur SON compte (<SON_ID>), l'admin jamais
+    curl -i -X POST -H "Authorization: Bearer $CLIENT" -H "Content-Type: application/json" \
+         -d '{"amount":500}' $G/EBANK-SERVICE/accounts/<SON_ID>/credit        # 201
+    curl -i -X POST -H "Authorization: Bearer $CLIENT" -H "Content-Type: application/json" \
+         -d '{"amount":10}' $G/EBANK-SERVICE/accounts/<AUTRE_ID>/credit       # 403 : pas son compte
+    curl -i -X POST -H "Authorization: Bearer $ADMIN" -H "Content-Type: application/json" \
+         -d '{"amount":10}' $G/EBANK-SERVICE/accounts/<SON_ID>/credit         # 403 : l'admin consulte seulement
+  </script>
+  <table>
+    <thead><tr><th>Code</th><th>Signification</th><th>Quand</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge orange">401</span></td><td>Non authentifié</td><td>Token absent, mal signé ou expiré</td></tr>
+      <tr><td><span class="badge red">403</span></td><td>Authentifié mais pas autorisé</td><td>Mauvais rôle, ou donnée d'un autre client</td></tr>
+    </tbody>
+  </table>
+  <div class="callout danger">
+    <i class="bi bi-key"></i>
+    <div><strong>Changer le secret en production</strong><p>La valeur par défaut de <code>JWT_SECRET</code> est connue (elle est dans le code) : quiconque la connaît peut fabriquer un token administrateur. Définissez une valeur longue et aléatoire dans <code>.env</code>, identique pour tous les services.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

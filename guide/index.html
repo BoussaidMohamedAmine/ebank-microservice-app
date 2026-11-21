@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Introduction · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <section class="hero">
+    <span class="hero-orb" aria-hidden="true"></span>
+    <p class="breadcrumb">Guide complet · pas à pas</p>
+    <h1>Construire <span>E-Bank</span>,<br />de zéro au déploiement</h1>
+    <p class="lead">Une application bancaire en micro-services avec Spring Cloud, un assistant IA (Spring AI + MCP), un front Angular et un déploiement Docker. Ce guide explique chaque dépendance, chaque fichier et chaque choix.</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="quick-start.html"><i class="bi bi-lightning-charge"></i> Démarrage rapide</a>
+      <a class="btn btn-ghost" href="01-discovery.html"><i class="bi bi-signpost-split"></i> Suivre le pas à pas</a>
+    </div>
+  </section>
+
+  <h2>Qu'est-ce que E-Bank ?</h2>
+  <p>E-Bank gère des <strong>clients</strong> et leurs <strong>comptes bancaires</strong>. Les données sont réparties dans des micro-services indépendants, découverts dynamiquement par un annuaire (<strong>Eureka</strong>) et exposés derrière une <strong>passerelle</strong> unique.</p>
+  <p>Au-dessus de ces services, un <strong>agent IA</strong> répond aux questions en langage naturel (« quels sont les comptes d'Amine ? »). Il ne devine rien : il appelle les micro-services comme des <em>outils</em> grâce au protocole <strong>MCP</strong> (Model Context Protocol). On peut lui parler depuis le front Angular, Telegram ou Discord.</p>
+
+  <div class="cards">
+    <a class="card-link" href="02-customer-service.html">
+      <span class="card-icon"><i class="bi bi-people"></i></span>
+      <strong>Clients</strong>
+      <span>CRUD des clients, base H2, exposés en REST et en outils MCP.</span>
+    </a>
+    <a class="card-link" href="03-ebank-service.html">
+      <span class="card-icon"><i class="bi bi-wallet2"></i></span>
+      <strong>Comptes bancaires</strong>
+      <span>Comptes courant/épargne, appel du service client via OpenFeign et circuit breaker.</span>
+    </a>
+    <a class="card-link" href="05-ebank-bot.html">
+      <span class="card-icon"><i class="bi bi-stars"></i></span>
+      <strong>Assistant IA</strong>
+      <span>Spring AI + Ollama, mémoire de conversation, outils MCP, Telegram et Discord.</span>
+    </a>
+    <a class="card-link" href="06-angular-setup.html">
+      <span class="card-icon"><i class="bi bi-window-sidebar"></i></span>
+      <strong>Front Angular</strong>
+      <span>Angular 22, signals, design system violet, tableau, fiches clients et chat.</span>
+    </a>
+    <a class="card-link" href="04-gateway.html">
+      <span class="card-icon"><i class="bi bi-signpost-2"></i></span>
+      <strong>Gateway</strong>
+      <span>Point d'entrée unique, routes générées depuis Eureka, CORS.</span>
+    </a>
+    <a class="card-link" href="08-docker.html">
+      <span class="card-icon"><i class="bi bi-box"></i></span>
+      <strong>Docker</strong>
+      <span>Images multi-étapes, nginx, Docker Compose avec healthchecks.</span>
+    </a>
+    <a class="card-link" href="09-postgresql.html">
+      <span class="card-icon"><i class="bi bi-database"></i></span>
+      <strong>PostgreSQL</strong>
+      <span>Une base par service, données persistantes, H2 en repli local.</span>
+    </a>
+    <a class="card-link" href="10-operations.html">
+      <span class="card-icon"><i class="bi bi-arrow-left-right"></i></span>
+      <strong>Opérations</strong>
+      <span>Crédit, débit, virement transactionnel, historique et erreurs métier.</span>
+    </a>
+    <a class="card-link" href="11-security-backend.html">
+      <span class="card-icon"><i class="bi bi-shield-lock"></i></span>
+      <strong>Authentification</strong>
+      <span>auth-service, tokens JWT, rôles ADMIN / CLIENT vérifiés par chaque service.</span>
+    </a>
+    <a class="card-link" href="12-security-frontend.html">
+      <span class="card-icon"><i class="bi bi-person-badge"></i></span>
+      <strong>Espaces admin & client</strong>
+      <span>Connexion, guards, tableau de bord, nouveau client, espace client.</span>
+    </a>
+  </div>
+
+  <h2>Ce que vous allez apprendre</h2>
+  <ul>
+    <li>Découper une application en <strong>micro-services</strong> Spring Boot 4 et les faire se trouver avec <strong>Eureka</strong>.</li>
+    <li>Faire communiquer deux services avec <strong>OpenFeign</strong> et les protéger avec un <strong>circuit breaker Resilience4j</strong>.</li>
+    <li>Exposer tous les services derrière <strong>Spring Cloud Gateway</strong> avec des routes dynamiques.</li>
+    <li>Transformer des méthodes Java en <strong>outils MCP</strong> (<code>@McpTool</code>) et construire un <strong>agent Spring AI</strong> qui les utilise.</li>
+    <li>Brancher le même agent sur une <strong>API REST</strong>, <strong>Telegram</strong> et <strong>Discord</strong>.</li>
+    <li>Construire un front <strong>Angular 22</strong> moderne : composants standalone, <em>signals</em>, nouveau control flow (<code>@if</code>, <code>@for</code>), design system maison.</li>
+    <li>Conteneuriser l'ensemble et le lancer en <strong>une commande</strong> avec Docker Compose.</li>
+    <li>Migrer vers <strong>PostgreSQL</strong> avec une base par service, sans casser le lancement local.</li>
+    <li>Implémenter des <strong>opérations bancaires transactionnelles</strong> (crédit, débit, virement) avec validation et erreurs métier claires.</li>
+    <li>Sécuriser les micro-services avec <strong>Spring Security et des tokens JWT</strong> : connexion, rôles, contrôle de propriété, propagation du token entre services.</li>
+    <li>Construire côté Angular la <strong>connexion</strong>, un intercepteur HTTP, des <strong>guards par rôle</strong>, un espace administrateur et un espace client.</li>
+  </ul>
+
+  <h2>Comment lire ce guide</h2>
+  <p>Le guide suit l'ordre dans lequel le projet a été construit. Chaque étape s'appuie sur la précédente :</p>
+  <ol class="steps">
+    <li><h4>Comprendre l'ensemble</h4><p><a href="architecture.html">Architecture</a> et <a href="stack.html">Technologies</a> donnent la vue d'ensemble et la liste de toutes les dépendances.</p></li>
+    <li><h4>Construire le back-end</h4><p>Étapes 1 à 5 : Eureka, les deux services métier, la gateway, puis l'agent IA et les bots.</p></li>
+    <li><h4>Construire le front-end</h4><p>Étapes 6 et 7 : le projet Angular, le design system, les services HTTP, les pages et le chat.</p></li>
+    <li><h4>Déployer</h4><p>Étape 8 : Dockerfiles, nginx et Docker Compose.</p></li>
+    <li><h4>Faire évoluer</h4><p>Étapes 9 à 12 : PostgreSQL, opérations bancaires, authentification JWT et rôles, puis la connexion et les espaces administrateur / client dans Angular.</p></li>
+  </ol>
+
+  <h2>Qui fait quoi ?</h2>
+  <table>
+    <thead><tr><th>Rôle</th><th>Peut</th><th>Ne peut pas</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge">Administrateur</span></td><td>Consulter tous les clients, comptes et opérations ; créer un client et ses identifiants ; ouvrir un compte ; utiliser l'assistant IA.</td><td>Faire une opération (crédit, débit, virement).</td></tr>
+      <tr><td><span class="badge green">Client</span></td><td>Consulter ses comptes et ses opérations ; créditer, débiter, faire un virement <strong>depuis ses propres comptes</strong> (vers ses comptes ou ceux d'un autre client).</td><td>Voir les données des autres clients ; agir sur un compte qui n'est pas le sien.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout tip">
+    <i class="bi bi-lightbulb"></i>
+    <div><strong>Pressé ?</strong><p>La page <a href="quick-start.html">Démarrage rapide</a> lance toute l'application avec Docker en deux commandes, sans rien installer d'autre que Docker Desktop.</p></div>
+  </div>
+
+  <h2>Prérequis</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Outil</th><th>Version</th><th>Utilisé pour</th></tr></thead>
+      <tbody>
+        <tr><td>JDK</td><td><span class="badge">21</span></td><td>Compiler et lancer les micro-services Spring Boot</td></tr>
+        <tr><td>Maven</td><td>fourni (<code>mvnw</code>)</td><td>Build des services (le wrapper évite une installation globale)</td></tr>
+        <tr><td>Node.js / npm</td><td><span class="badge">22.22+ ou 24.15+</span></td><td>Front Angular 22</td></tr>
+        <tr><td>Ollama</td><td>récente</td><td>Modèle de langage local (<code>granite4.1:8b</code>)</td></tr>
+        <tr><td>Docker Desktop</td><td>récente</td><td>Lancer toute la stack en conteneurs (optionnel mais recommandé)</td></tr>
+        <tr><td>IDE</td><td>—</td><td>IntelliJ IDEA pour Java, VS Code pour Angular</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Connaissances utiles : Java et Spring Boot de base, notions de REST/JSON, TypeScript. Aucune expérience préalable des micro-services ou de l'IA n'est nécessaire : chaque notion est expliquée au moment où elle apparaît.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

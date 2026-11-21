@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 7 · Services, pages & chatbot · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Services, pages & chatbot</h1>
+  <p class="lead">Les modèles TypeScript, les services HTTP, le pattern de gestion d'état, puis les quatre écrans : comptes, détail, clients et assistant IA.</p>
+  <div class="callout">
+    <i class="bi bi-signpost-split"></i>
+    <div><strong>Évolutions ultérieures</strong><p>L’<a href="12-security-frontend.html">étape 12</a> ajoute la connexion, l’intercepteur qui envoie le token, les routes protégées par rôle, la page Opérations, le formulaire « Nouveau client », l’espace client et le formulaire d’opération du client.</p></div>
+  </div>
+
+  <h2>Modèles</h2>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/model/account.model.ts">
+    export interface Customer {
+      id?: number;
+      name?: string;
+      email?: string;
+    }
+
+    export interface Account {
+      id?: string;
+      balance?: number;
+      createdAt?: string;
+      type?: string;
+      customerId?: number;
+      customer?: Customer;      // rempli uniquement par GET /accounts/{id}
+    }
+
+    export enum RequestStatus { LOADING, SUCCESS, ERROR }
+
+    export interface DataState<T> {
+      data?: T;
+      status: RequestStatus;
+      errorMessage?: string;
+    }
+  </script>
+  <p>Ces interfaces reflètent exactement le JSON renvoyé par les services Spring. <code>DataState&lt;T&gt;</code> est le cœur du pattern d'état : une requête est toujours dans l'un des trois états <em>chargement</em>, <em>succès</em> ou <em>erreur</em>.</p>
+
+  <h2>Services HTTP</h2>
+  <h3>Une seule URL de base</h3>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/services/api.config.ts">
+    import { isDevMode } from '@angular/core';
+
+    // - En développement (ng serve) : appel direct à la gateway sur le port 9999.
+    // - En production (image Docker) : URL relative "/api", que nginx relaie vers la gateway.
+    export const GATEWAY_URL = isDevMode() ? 'http://localhost:9999' : '/api';
+    export const EBANK_SERVICE_URL = `${GATEWAY_URL}/EBANK-SERVICE`;
+    export const CUSTOMER_SERVICE_URL = `${GATEWAY_URL}/CUSTOMER-SERVICE`;
+    export const EBANK_BOT_URL = `${GATEWAY_URL}/EBANK-BOT`;
+  </script>
+
+  <h3>AccountService</h3>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/services/account.service.ts">
+    @Injectable({ providedIn: 'root' })
+    export class AccountService {
+      private http = inject(HttpClient);
+
+      getAccounts(): Observable<Account[]> {
+        return this.http.get<Account[]>(`${EBANK_SERVICE_URL}/accounts`);
+      }
+
+      getAccountById(id: string): Observable<Account> {
+        return this.http.get<Account>(`${EBANK_SERVICE_URL}/accounts/${id}`);
+      }
+
+      getAccountsByCustomer(customerId: number): Observable<Account[]> {
+        return this.http.get<Account[]>(`${EBANK_SERVICE_URL}/accounts/customer/${customerId}`);
+      }
+
+      saveAccount(account: Account): Observable<Account> {
+        return this.http.post<Account>(`${EBANK_SERVICE_URL}/accounts`, account);
+      }
+    }
+  </script>
+  <p><code>CustomerService</code> suit exactement le même modèle sur <code>/CUSTOMER-SERVICE/customers</code>. <code>providedIn: 'root'</code> crée une instance unique partagée par toute l'application ; <code>inject()</code> remplace l'injection par constructeur.</p>
+
+  <h3>ChatService : une réponse texte</h3>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/services/chat.service.ts">
+    @Injectable({ providedIn: 'root' })
+    export class ChatService {
+      private http = inject(HttpClient);
+
+      // Le bot répond en text/plain : on demande une réponse texte et non JSON
+      ask(query: string): Observable<string> {
+        const params = new HttpParams().set('query', query);
+        return this.http.get(`${EBANK_BOT_URL}/chat`, { params, responseType: 'text' });
+      }
+    }
+  </script>
+  <div class="callout warning">
+    <i class="bi bi-exclamation-triangle"></i>
+    <div><strong>responseType: 'text'</strong><p>Sans cette option, <code>HttpClient</code> tente de parser la réponse en JSON et lève une erreur sur un texte comme « Voici la liste… ». <code>HttpParams</code> encode aussi correctement les espaces et les accents de la question.</p></div>
+  </div>
+
+  <h2>Page Comptes</h2>
+  <p>Fonctionnalités : indicateurs (solde total, nombre de comptes…), onglets de filtre, recherche, tableau avec avatar et carte au survol, squelettes de chargement.</p>
+
+  <h3>L'état avec des signals</h3>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/accounts/accounts.ts">
+    export class Accounts implements OnInit {
+      private accountService = inject(AccountService);
+      private customerService = inject(CustomerService);
+
+      status = signal<RequestStatus>(RequestStatus.LOADING);
+      errorMessage = signal('');
+      accounts = signal<Account[]>([]);
+      customers = signal<Map<number, Customer>>(new Map());
+
+      filter = signal<'ALL' | AccountKind>('ALL');
+      search = signal('');
+
+      // Valeurs dérivées : recalculées automatiquement quand les signals changent
+      counts = computed(() => {
+        const list = this.accounts();
+        return {
+          ALL: list.length,
+          SAVING: list.filter((a) => accountKind(a.type) === 'SAVING').length,
+          CURRENT: list.filter((a) => accountKind(a.type) === 'CURRENT').length,
+        };
+      });
+
+      totalBalance = computed(() => this.accounts().reduce((s, a) => s + (a.balance ?? 0), 0));
+
+      filtered = computed(() => {
+        const f = this.filter();
+        const q = this.search().trim().toLowerCase();
+        return this.accounts().filter((a) => {
+          if (f !== 'ALL' && accountKind(a.type) !== f) return false;
+          if (!q) return true;
+          const c = this.customerOf(a);
+          return [a.id, c?.name, c?.email, a.type].some((v) => v?.toLowerCase().includes(q));
+        });
+      });
+
+      ngOnInit() { this.load(); }
+
+      load() {
+        this.status.set(RequestStatus.LOADING);
+        forkJoin({
+          accounts: this.accountService.getAccounts(),
+          // si customer-service ne répond pas, on affiche quand même les comptes
+          customers: this.customerService.getCustomers().pipe(catchError(() => of([] as Customer[]))),
+        }).subscribe({
+          next: ({ accounts, customers }) => {
+            this.accounts.set(accounts);
+            this.customers.set(new Map(customers.map((c) => [c.id!, c])));
+            this.status.set(RequestStatus.SUCCESS);
+          },
+          error: (err) => {
+            this.errorMessage.set(errorMessage(err));
+            this.status.set(RequestStatus.ERROR);
+          },
+        });
+      }
+
+      customerOf(account: Account) {
+        return account.customerId != null ? this.customers().get(account.customerId) : undefined;
+      }
+    }
+  </script>
+  <ul>
+    <li><code>signal()</code> : une valeur réactive ; on la lit avec <code>status()</code> et on l'écrit avec <code>status.set(…)</code>.</li>
+    <li><code>computed()</code> : une valeur dérivée, mise en cache, recalculée seulement si ses dépendances changent. Le filtrage ne refait aucun appel HTTP.</li>
+    <li><code>forkJoin</code> : lance les deux requêtes <strong>en parallèle</strong> et attend les deux résultats.</li>
+    <li>Les clients sont rangés dans une <code>Map</code> pour retrouver un titulaire en O(1).</li>
+  </ul>
+
+  <h3>Le template avec le nouveau control flow</h3>
+  <script type="text/x-code" data-lang="html" data-file="src/app/accounts/accounts.html (extrait)">
+    <div class="segmented">
+      <button [class.active]="filter() === 'ALL'" (click)="filter.set('ALL')">
+        Tous <span class="count">{{ counts().ALL }}</span>
+      </button>
+      <button [class.active]="filter() === 'SAVING'" (click)="filter.set('SAVING')">
+        Épargne <span class="count">{{ counts().SAVING }}</span>
+      </button>
+      ...
+    </div>
+
+    @switch (status()) {
+      @case (RequestStatus.LOADING) { <!-- lignes squelettes --> }
+      @case (RequestStatus.ERROR) {
+        <div class="state error">
+          <span class="state-title">Chargement impossible</span>
+          <span>{{ errorMessage() }}</span>
+          <button class="btn btn-ghost btn-sm" (click)="load()">Réessayer</button>
+        </div>
+      }
+      @case (RequestStatus.SUCCESS) {
+        <table class="table">
+          <tbody>
+            @for (acc of filtered(); track acc.id) {
+              @let c = customerOf(acc);
+              <tr (click)="open(acc)">
+                <td class="mono">{{ acc.id?.slice(0, 8) }}…</td>
+                <td>
+                  <div class="hovercard-host" tabindex="0">
+                    <app-avatar [name]="c?.name" [size]="32" /> {{ c?.name }}
+                    <div class="hovercard"> … fiche du client … </div>
+                  </div>
+                </td>
+                <td><span [class]="pill(acc.type)">{{ label(acc.type) }}</span></td>
+                <td class="num money">{{ acc.balance | number: '1.2-2' }}<span class="cur">MAD</span></td>
+                <td>{{ acc.createdAt | date: 'dd MMM yyyy, HH:mm' }}</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="6">Aucun compte trouvé</td></tr>
+            }
+          </tbody>
+        </table>
+      }
+    }
+  </script>
+  <ul>
+    <li><code>@switch / @case</code>, <code>@for … track</code>, <code>@empty</code> et <code>@let</code> remplacent <code>*ngIf</code>/<code>*ngFor</code> : plus lisible et plus rapide.</li>
+    <li><code>track acc.id</code> permet à Angular de ne redessiner que les lignes modifiées.</li>
+    <li><code>@let c = customerOf(acc)</code> évite d'appeler la fonction plusieurs fois par ligne.</li>
+  </ul>
+
+  <h2>Page Détail d'un compte</h2>
+  <p>Affiche une carte bancaire visuelle, les informations du compte, la fiche du client (obtenue via Feign côté serveur) et ses autres comptes.</p>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/account-details/account-details.ts (extrait)">
+    export class AccountDetails {
+      private route = inject(ActivatedRoute);
+      private accountService = inject(AccountService);
+
+      // Un seul appel HTTP partagé entre l'état et la liste des comptes voisins
+      private account$ = this.route.paramMap.pipe(
+        switchMap((params) =>
+          this.accountService.getAccountById(params.get('id')!).pipe(
+            map((data): DataState<Account> => ({ data, status: RequestStatus.SUCCESS })),
+            startWith<DataState<Account>>({ status: RequestStatus.LOADING }),
+            catchError((err) => of<DataState<Account>>({ status: RequestStatus.ERROR, errorMessage: errorMessage(err) })),
+          ),
+        ),
+        shareReplay({ bufferSize: 1, refCount: true }),
+      );
+
+      state = toSignal(this.account$, { initialValue: { status: RequestStatus.LOADING } as DataState<Account> });
+
+      siblings = toSignal(
+        this.account$.pipe(
+          switchMap((s) => {
+            const acc = s.data;
+            if (acc?.customerId == null) return of([] as Account[]);
+            return this.accountService.getAccountsByCustomer(acc.customerId).pipe(
+              map((list) => list.filter((a) => a.id !== acc.id)),
+              catchError(() => of([] as Account[])),
+            );
+          }),
+        ),
+        { initialValue: [] as Account[] },
+      );
+    }
+  </script>
+  <ul>
+    <li><code>switchMap</code> : si l'utilisateur clique sur un autre compte, la requête précédente est annulée.</li>
+    <li><code>startWith(LOADING)</code> réaffiche le squelette à chaque changement de compte.</li>
+    <li><code>shareReplay</code> : <code>state</code> et <code>siblings</code> partagent <strong>un seul</strong> appel HTTP (sans lui, le compte était chargé deux fois).</li>
+    <li><code>toSignal()</code> fait le pont entre RxJS et les signals, avec désabonnement automatique.</li>
+  </ul>
+
+  <h2>Page Clients</h2>
+  <p>Une grille de cartes profil ; un clic ouvre un panneau avec les comptes du client. La sélection est conservée dans l'URL (<code>/customers?id=2</code>) pour pouvoir partager le lien.</p>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/customers/customers.ts (extrait)">
+    export class Customers implements OnInit {
+      /** ?id=… lié automatiquement grâce à withComponentInputBinding() */
+      id = input<string>();
+
+      rows = signal<CustomerRow[]>([]);       // client + ses comptes + total
+      selectedId = signal<number | null>(null);
+      selected = computed(() => this.rows().find((c) => c.id === this.selectedId()) ?? null);
+
+      constructor() {
+        effect(() => {
+          const id = this.id();
+          if (id) this.selectedId.set(Number(id));
+        });
+      }
+
+      load() {
+        forkJoin({
+          customers: this.customerService.getCustomers(),
+          accounts: this.accountService.getAccounts().pipe(catchError(() => of([] as Account[]))),
+        }).subscribe(({ customers, accounts }) => {
+          this.rows.set(customers.map((c) => {
+            const own = accounts.filter((a) => a.customerId === c.id);
+            return { ...c, accounts: own, total: own.reduce((s, a) => s + (a.balance ?? 0), 0) };
+          }));
+        });
+      }
+
+      select(c: CustomerRow) {
+        this.selectedId.set(c.id ?? null);
+        this.router.navigate([], { queryParams: { id: c.id }, replaceUrl: true });
+      }
+    }
+  </script>
+  <p>Les comptes sont chargés <strong>une seule fois</strong> puis regroupés par client côté front, plutôt qu'un appel <code>/accounts/customer/{id}</code> par carte (3 clients = 1 requête au lieu de 3).</p>
+
+  <h2>Assistant IA (chat)</h2>
+  <h3>Le composant</h3>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/chat/chat.ts (extrait)">
+    export class Chat {
+      private chatService = inject(ChatService);
+      private scroller = viewChild<ElementRef<HTMLElement>>('scroller');
+
+      query = '';
+      messages = signal<Message[]>([]);
+      loading = signal(false);
+
+      readonly suggestions = [
+        { icon: 'bi-people', title: 'Liste des clients', prompt: 'Donne-moi la liste des clients' },
+        { icon: 'bi-wallet2', title: 'Comptes d’un client', prompt: 'Quels sont les comptes bancaires de Amine ?' },
+        // ...
+      ];
+
+      send(text = this.query) {
+        const question = text.trim();
+        if (!question || this.loading()) return;
+        this.push({ from: 'user', content: question, at: new Date() });
+        this.query = '';
+        this.loading.set(true);
+
+        this.chatService.ask(question).subscribe({
+          next: (answer) => { this.push({ from: 'bot', content: answer, at: new Date() }); this.loading.set(false); },
+          error: (err) => { this.push({ from: 'bot', content: errorMessage(err), at: new Date(), error: true }); this.loading.set(false); },
+        });
+      }
+
+      onKeydown(e: KeyboardEvent) {          // Entrée = envoyer, Maj+Entrée = nouvelle ligne
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.send(); }
+      }
+
+      private push(m: Message) {
+        this.messages.update((list) => [...list, m]);
+        setTimeout(() => {                  // défile vers le dernier message
+          const el = this.scroller()?.nativeElement;
+          el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        });
+      }
+    }
+  </script>
+
+  <h3>Afficher le Markdown du modèle en toute sécurité</h3>
+  <p>Le modèle répond avec du Markdown (<code>**gras**</code>, listes). Affiché tel quel, on voit les astérisques. Un pipe le convertit en HTML :</p>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/shared/markdown.pipe.ts (extrait)">
+    @Pipe({ name: 'markdown' })
+    export class MarkdownPipe implements PipeTransform {
+      transform(text: string | null | undefined): string {
+        if (!text) return '';
+        const out: string[] = [];
+        for (const raw of escapeHtml(text).split(/\r?\n/)) {   // 1. on échappe d'abord
+          const line = raw.trimEnd();
+          let m: RegExpMatchArray | null;
+          if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)$/))) {
+            out.push(`<div class="md-li"><span class="md-num">${m[1]}.</span><span>${inline(m[2])}</span></div>`);
+          } else if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) {
+            out.push(`<div class="md-li"><span class="md-dot"></span><span>${inline(m[1])}</span></div>`);
+          } else {
+            out.push(`<p>${inline(line.trim())}</p>`);
+          }
+        }
+        return out.join('');
+      }
+    }
+
+    function inline(s: string): string {
+      return s
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    }
+  </script>
+  <script type="text/x-code" data-lang="html" data-file="src/app/chat/chat.html (bulle de l'assistant)">
+    <div class="bubble md" [innerHTML]="m.content | markdown"></div>
+  </script>
+  <div class="callout tip">
+    <i class="bi bi-shield-check"></i>
+    <div><strong>Double protection XSS</strong><p>Le texte est <strong>échappé avant</strong> la transformation : un <code>&lt;script&gt;</code> renvoyé par le modèle devient du texte. Ensuite, Angular assainit automatiquement tout HTML injecté via <code>[innerHTML]</code>.</p></div>
+  </div>
+  <p>Les classes <code>.md-li</code>, <code>.md-num</code>… sont définies dans <code>styles.css</code> et non dans le CSS du composant : le contenu injecté par <code>innerHTML</code> n'est pas concerné par l'encapsulation des styles Angular.</p>
+
+  <h2>Tests et build</h2>
+  <script type="text/x-code" data-lang="bash">
+    npm start                   # serveur de dev sur http://localhost:4200
+    npx ng test --watch=false   # tests unitaires (Vitest)
+    npx ng build                # build de production dans dist/angular-front/browser
+  </script>
+  <p>Les tests qui créent un composant utilisant <code>HttpClient</code> ou le router doivent fournir ces dépendances :</p>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/accounts/accounts.spec.ts">
+    await TestBed.configureTestingModule({
+      imports: [Accounts],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+  </script>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

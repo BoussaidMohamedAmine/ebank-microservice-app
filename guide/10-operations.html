@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 10 · Opérations · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Opérations : crédit, débit, virement</h1>
+  <p class="lead">Faire vivre les comptes : enregistrer chaque mouvement d'argent, garantir des soldes justes, refuser les opérations impossibles et renvoyer des erreurs compréhensibles.</p>
+
+  <h2>Le besoin</h2>
+  <table>
+    <thead><tr><th>Opération</th><th>Effet sur le solde</th><th>Règle</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge green">Crédit</span></td><td>+ montant</td><td>Montant positif</td></tr>
+      <tr><td><span class="badge red">Débit</span></td><td>− montant</td><td>Montant positif et ≤ solde</td></tr>
+      <tr><td><span class="badge">Virement</span></td><td>− sur la source, + sur la destination</td><td>Deux comptes différents, solde source suffisant, <strong>tout ou rien</strong></td></tr>
+    </tbody>
+  </table>
+  <p>Chaque mouvement est <strong>historisé</strong> : on ne se contente pas de modifier le solde, on garde une trace de qui a bougé combien, quand, et le solde obtenu.</p>
+  <div class="callout">
+    <i class="bi bi-person-check"></i>
+    <div><strong>Qui fait les opérations ?</strong><p>Uniquement le <strong>client titulaire</strong> du compte, depuis son espace. Un virement part toujours d'un de ses comptes, et peut aller vers un autre de ses comptes ou vers le compte d'un autre client. L'<strong>administrateur ne fait aucune opération</strong> : il consulte les clients, les comptes et l'historique. Ces règles sont appliquées à l'<a href="11-security-backend.html">étape 11</a>.</p></div>
+  </div>
+
+  <h2>Organisation du code</h2>
+  <pre class="tree"><b>ebank-service/src/main/java/ma/ebank/app/ebankservice/</b>
+├── <b>entities/</b>AccountOperation.java, OperationType.java   <em># nouveau</em>
+├── <b>repository/</b>AccountOperationRepository.java          <em># nouveau</em>
+├── <b>dto/</b>OperationRequest.java, TransferRequest.java      <em># nouveau</em>
+├── <b>exceptions/</b>BusinessException.java, GlobalExceptionHandler.java  <em># nouveau</em>
+├── <b>service/</b>OperationService.java, OperationServiceImpl.java <em># nouveau</em>
+└── <b>controllers/</b>OperationRestController.java            <em># nouveau</em></pre>
+
+  <h2>Pas à pas</h2>
+  <ol class="steps">
+    <li>
+      <h3>L'entité AccountOperation</h3>
+      <script type="text/x-code" data-lang="java" data-file="entities/AccountOperation.java">
+        @Entity
+        @Table(name = "account_operation", indexes = @Index(columnList = "accountId"))
+        @Data @NoArgsConstructor @AllArgsConstructor @Builder
+        public class AccountOperation {
+            @Id
+            @GeneratedValue(strategy = GenerationType.IDENTITY)
+            private Long id;
+            private Date date;
+            private Double amount;
+            @Enumerated(EnumType.STRING)
+            private OperationType type;          // CREDIT ou DEBIT
+            private String description;
+            private String accountId;            // compte concerné
+            private Double balanceAfter;         // solde juste après l'opération
+            private String relatedAccountId;     // pour un virement : l'autre compte
+        }
+      </script>
+      <script type="text/x-code" data-lang="java" data-file="entities/OperationType.java">
+        public enum OperationType { CREDIT, DEBIT }
+      </script>
+      <table>
+        <thead><tr><th>Choix</th><th>Pourquoi</th></tr></thead>
+        <tbody>
+          <tr><td><code>accountId</code> (String) plutôt que <code>@ManyToOne BankAccount</code></td><td>Plus simple : pas de relation bidirectionnelle à sérialiser en JSON (risque de boucle infinie), et le JSON renvoyé reste plat.</td></tr>
+          <tr><td><code>@Enumerated(EnumType.STRING)</code></td><td>Stocke <code>"CREDIT"</code> et non <code>0</code> : lisible en base et robuste si l'on réordonne l'enum.</td></tr>
+          <tr><td><code>balanceAfter</code></td><td>Permet d'afficher l'évolution du solde dans l'historique sans recalcul.</td></tr>
+          <tr><td>Un virement = <strong>deux</strong> opérations</td><td>Un débit sur la source, un crédit sur la destination, chacun avec <code>relatedAccountId</code> pointant vers l'autre compte. Chaque compte a ainsi son historique complet.</td></tr>
+          <tr><td>Index sur <code>accountId</code></td><td>La requête la plus fréquente est « les opérations d'un compte ».</td></tr>
+        </tbody>
+      </table>
+    </li>
+    <li>
+      <h3>Le repository</h3>
+      <script type="text/x-code" data-lang="java" data-file="repository/AccountOperationRepository.java">
+        public interface AccountOperationRepository extends JpaRepository<AccountOperation, Long> {
+            List<AccountOperation> findByAccountIdOrderByDateDescIdDesc(String accountId);
+
+            List<AccountOperation> findByAccountIdInOrderByDateDescIdDesc(Collection<String> accountIds);
+
+            List<AccountOperation> findAllByOrderByDateDescIdDesc();
+        }
+      </script>
+      <p>Spring Data lit le nom de la méthode : <code>findByAccountId</code> (filtre) + <code>In</code> (liste de valeurs) + <code>OrderByDateDescIdDesc</code> (tri du plus récent au plus ancien ; l'id départage deux opérations à la même milliseconde, comme le débit et le crédit d'un virement).</p>
+    </li>
+    <li>
+      <h3>Les objets de requête et leur validation</h3>
+      <script type="text/x-code" data-lang="java" data-file="dto/OperationRequest.java">
+        public record OperationRequest(
+                @NotNull(message = "Le montant est obligatoire")
+                @Positive(message = "Le montant doit être positif")
+                Double amount,
+                @Size(max = 255, message = "Description trop longue (255 caractères max)")
+                String description) {
+        }
+      </script>
+      <script type="text/x-code" data-lang="java" data-file="dto/TransferRequest.java">
+        public record TransferRequest(
+                @NotBlank(message = "Compte source obligatoire") String fromAccountId,
+                @NotBlank(message = "Compte destination obligatoire") String toAccountId,
+                @NotNull @Positive(message = "Le montant doit être positif") Double amount,
+                @Size(max = 255) String description) {
+        }
+      </script>
+      <p>Un <strong>record</strong> Java est une classe immuable concise (constructeur, accesseurs <code>amount()</code>, <code>equals</code> générés). Les annotations <code>jakarta.validation</code> sont vérifiées automatiquement quand le paramètre du controller porte <code>@Valid</code> ; elles nécessitent <code>spring-boot-starter-validation</code>.</p>
+      <div class="callout tip">
+        <i class="bi bi-lightbulb"></i>
+        <div><strong>Pourquoi un DTO plutôt que l'entité ?</strong><p>Le client n'a pas à envoyer l'id, la date ou le solde : c'est le serveur qui les calcule. Un DTO expose exactement ce qui est attendu, rien de plus.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Des erreurs métier lisibles</h3>
+      <script type="text/x-code" data-lang="java" data-file="exceptions/BusinessException.java">
+        @Getter
+        public class BusinessException extends RuntimeException {
+            private final HttpStatus status;
+
+            public BusinessException(HttpStatus status, String message) {
+                super(message);
+                this.status = status;
+            }
+
+            public static BusinessException notFound(String message) { return new BusinessException(HttpStatus.NOT_FOUND, message); }
+            public static BusinessException badRequest(String message) { return new BusinessException(HttpStatus.BAD_REQUEST, message); }
+        }
+      </script>
+      <script type="text/x-code" data-lang="java" data-file="exceptions/GlobalExceptionHandler.java">
+        @RestControllerAdvice
+        public class GlobalExceptionHandler {
+
+            public record ApiError(int status, String message) {}
+
+            @ExceptionHandler(BusinessException.class)
+            public ResponseEntity<ApiError> business(BusinessException e) {
+                return ResponseEntity.status(e.getStatus()).body(new ApiError(e.getStatus().value(), e.getMessage()));
+            }
+
+            @ExceptionHandler(MethodArgumentNotValidException.class)     // échec de @Valid
+            public ResponseEntity<ApiError> validation(MethodArgumentNotValidException e) {
+                String message = e.getBindingResult().getFieldErrors().stream()
+                        .map(f -> f.getDefaultMessage()).findFirst().orElse("Requête invalide");
+                return ResponseEntity.badRequest().body(new ApiError(400, message));
+            }
+
+            @ExceptionHandler(HttpMessageNotReadableException.class)    // JSON mal formé
+            public ResponseEntity<ApiError> unreadable(HttpMessageNotReadableException e) {
+                return ResponseEntity.badRequest().body(new ApiError(400, "Corps de requête JSON invalide"));
+            }
+
+            @ExceptionHandler(AccessDeniedException.class)              // voir étape 11
+            public ResponseEntity<ApiError> forbidden(AccessDeniedException e) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiError(403, e.getMessage()));
+            }
+        }
+      </script>
+      <p><code>@RestControllerAdvice</code> intercepte les exceptions levées par <strong>tous</strong> les controllers et les transforme en JSON uniforme. Le front n'a qu'à lire <code>error.message</code> pour afficher « Solde insuffisant… ».</p>
+      <script type="text/x-code" data-lang="json" data-file="Exemple de réponse 400">
+        { "status": 400, "message": "Solde insuffisant : 1000.00 MAD disponibles, 5000.00 MAD demandés" }
+      </script>
+    </li>
+    <li>
+      <h3>Le service : la logique métier</h3>
+      <script type="text/x-code" data-lang="java" data-file="service/OperationServiceImpl.java (essentiel)">
+        @Service
+        @Transactional
+        public class OperationServiceImpl implements OperationService {
+
+            public AccountOperation credit(String accountId, double amount, String description) {
+                BankAccount account = account(accountId);
+                return apply(account, OperationType.CREDIT, amount, orDefault(description, "Versement"), null);
+            }
+
+            public AccountOperation debit(String accountId, double amount, String description) {
+                BankAccount account = account(accountId);
+                checkBalance(account, amount);
+                return apply(account, OperationType.DEBIT, amount, orDefault(description, "Retrait"), null);
+            }
+
+            public List<AccountOperation> transfer(String fromId, String toId, double amount, String description) {
+                if (fromId.equals(toId)) {
+                    throw BusinessException.badRequest("Le compte source et le compte destination doivent être différents");
+                }
+                BankAccount source = account(fromId);
+                BankAccount target = account(toId);
+                checkBalance(source, amount);
+                // Les deux écritures sont dans la même transaction : tout ou rien
+                AccountOperation debit = apply(source, OperationType.DEBIT, amount,
+                        orDefault(description, "Virement vers •••• " + last4(toId)), toId);
+                AccountOperation credit = apply(target, OperationType.CREDIT, amount,
+                        orDefault(description, "Virement de •••• " + last4(fromId)), fromId);
+                return List.of(debit, credit);
+            }
+
+            private AccountOperation apply(BankAccount account, OperationType type, double amount,
+                                           String description, String relatedAccountId) {
+                if (amount <= 0) throw BusinessException.badRequest("Le montant doit être positif");
+                double value = round2(amount);
+                double newBalance = round2(type == OperationType.CREDIT
+                        ? account.getBalance() + value
+                        : account.getBalance() - value);
+                account.setBalance(newBalance);   // entité gérée : sauvegardée en fin de transaction
+                return operationRepository.save(AccountOperation.builder()
+                        .date(new Date()).amount(value).type(type).description(description)
+                        .accountId(account.getId()).balanceAfter(newBalance)
+                        .relatedAccountId(relatedAccountId).build());
+            }
+
+            private void checkBalance(BankAccount account, double amount) {
+                if (account.getBalance() < amount) {
+                    throw BusinessException.badRequest(String.format(
+                            "Solde insuffisant : %.2f MAD disponibles, %.2f MAD demandés", account.getBalance(), amount));
+                }
+            }
+        }
+      </script>
+      <h4>Trois notions importantes</h4>
+      <ul>
+        <li><strong>Transaction</strong> : <code>@Transactional</code> sur la classe. Si le crédit du virement échoue, une <code>RuntimeException</code> annule <em>aussi</em> le débit (rollback) : l'argent ne disparaît jamais.</li>
+        <li><strong>Entité gérée</strong> : un objet chargé par JPA dans une transaction est « surveillé ». <code>account.setBalance(...)</code> suffit, pas besoin d'appeler <code>save</code> : Hibernate envoie l'<code>UPDATE</code> au commit (<em>dirty checking</em>).</li>
+        <li><strong>Arrondi</strong> : <code>round2</code> évite les soldes comme <code>1234.5600000001</code> dus aux <code>double</code>. Dans une vraie banque, on utiliserait <code>BigDecimal</code>.</li>
+      </ul>
+      <h4>Déroulé d'un virement de 300 MAD</h4>
+      <ol class="flow">
+        <li><span>Vérifications : comptes différents, les deux existent (sinon 404), solde source ≥ 300 (sinon 400).</span></li>
+        <li><span>Débit : solde source − 300, opération DEBIT « Virement vers •••• C3E9 » avec <code>relatedAccountId</code> = destination.</span></li>
+        <li><span>Crédit : solde destination + 300, opération CREDIT « Virement de •••• C600 » avec <code>relatedAccountId</code> = source.</span></li>
+        <li><span>Commit : les deux soldes et les deux opérations sont écrits ensemble — ou rien du tout en cas d'erreur.</span></li>
+      </ol>
+    </li>
+    <li>
+      <h3>Le controller REST</h3>
+      <script type="text/x-code" data-lang="java" data-file="controllers/OperationRestController.java">
+        @RestController
+        public class OperationRestController {
+
+            /** CLIENT titulaire : créditer son compte. */
+            @PostMapping("/accounts/{id}/credit")
+            @ResponseStatus(HttpStatus.CREATED)
+            public AccountOperation credit(@PathVariable String id, @Valid @RequestBody OperationRequest request) {
+                CurrentUser.checkAccountOwner(operationService.ownerOf(id));     // étape 11
+                return operationService.credit(id, request.amount(), request.description());
+            }
+
+            /** CLIENT titulaire : débiter son compte (400 si solde insuffisant). */
+            @PostMapping("/accounts/{id}/debit")
+            @ResponseStatus(HttpStatus.CREATED)
+            public AccountOperation debit(@PathVariable String id, @Valid @RequestBody OperationRequest request) {
+                CurrentUser.checkAccountOwner(operationService.ownerOf(id));
+                return operationService.debit(id, request.amount(), request.description());
+            }
+
+            /** CLIENT titulaire du compte SOURCE : virement vers n'importe quel compte existant. */
+            @PostMapping("/accounts/transfer")
+            @ResponseStatus(HttpStatus.CREATED)
+            public List<AccountOperation> transfer(@Valid @RequestBody TransferRequest request) {
+                CurrentUser.checkAccountOwner(operationService.ownerOf(request.fromAccountId()));
+                return operationService.transfer(request.fromAccountId(), request.toAccountId().trim(),
+                        request.amount(), request.description());
+            }
+
+            @GetMapping("/accounts/{id}/operations")
+            public List<AccountOperation> accountOperations(@PathVariable String id) {
+                CurrentUser.checkCustomerAccess(operationService.ownerOf(id));   // étape 11
+                return operationService.getAccountOperations(id);
+            }
+
+            @GetMapping("/operations")
+            public List<AccountOperation> allOperations() {
+                return operationService.getAllOperations();
+            }
+
+            @GetMapping("/me/operations")                                          // étape 11
+            public List<AccountOperation> myOperations() { /* opérations du client connecté */ }
+        }
+      </script>
+      <p><code>@ResponseStatus(HttpStatus.CREATED)</code> renvoie <strong>201</strong> : la convention REST quand une ressource est créée. Les contrôles d'accès (qui a le droit de faire quoi) sont expliqués à l'<a href="11-security-backend.html">étape 11</a>.</p>
+    </li>
+    <li>
+      <h3>Un nouvel outil pour l'agent IA</h3>
+      <script type="text/x-code" data-lang="java" data-file="service/OperationServiceImpl.java">
+        @Override
+        @Transactional(readOnly = true)
+        @McpTool(description = "Liste les opérations (crédits et débits) d'un compte bancaire, de la plus récente à la plus ancienne")
+        public List<AccountOperation> getAccountOperations(
+                @McpToolParam(description = "identifiant (UUID) du compte bancaire") String accountId) {
+            account(accountId);
+            return operationRepository.findByAccountIdOrderByDateDescIdDesc(accountId);
+        }
+      </script>
+      <p>Une annotation suffit : l'assistant peut désormais répondre à « Quelles sont les dernières opérations du compte d'Amine ? ». Seule la <strong>lecture</strong> est exposée : laisser une IA créditer ou débiter sans validation humaine serait risqué. Au passage, l'outil <code>findByCustomerId</code> a reçu la description qui lui manquait.</p>
+    </li>
+    <li>
+      <h3>Des données de démonstration réalistes</h3>
+      <script type="text/x-code" data-lang="java" data-file="EbankServiceApplication.java (extrait)">
+        for (BankAccount account : created) {
+            operationService.credit(account.getId(), 3000 + Math.random() * 6000, "Salaire");
+            operationService.debit(account.getId(), 100 + Math.random() * 700, "Courses supermarché");
+            operationService.debit(account.getId(), 150 + Math.random() * 250, "Facture électricité");
+        }
+        operationService.transfer(created.get(0).getId(), created.get(1).getId(), 500, "Épargne mensuelle");
+      </script>
+      <p>En passant par le service (et non par le repository), les soldes et l'historique restent cohérents dès le départ.</p>
+    </li>
+  </ol>
+
+  <h2>Tester</h2>
+  <p>Depuis l'étape 11, les opérations exigent le token du <strong>client titulaire</strong> du compte (ici Amine, avec un de ses comptes) :</p>
+  <script type="text/x-code" data-lang="bash">
+    G=http://localhost:9999
+    TOKEN=$(curl -s -X POST $G/AUTH-SERVICE/auth/login -H "Content-Type: application/json" \
+            -d '{"username":"amine","password":"1234"}' | sed 's/.*"accessToken":"\([^"]*\)".*/\1/')
+
+    # Ses comptes (pour récupérer un <ID>)
+    curl $G/EBANK-SERVICE/me/accounts -H "Authorization: Bearer $TOKEN"
+
+    # Crédit
+    curl -X POST $G/EBANK-SERVICE/accounts/<ID>/credit -H "Authorization: Bearer $TOKEN" \
+         -H "Content-Type: application/json" -d '{"amount":1000,"description":"Versement"}'
+
+    # Débit trop élevé -> 400 "Solde insuffisant"
+    curl -X POST $G/EBANK-SERVICE/accounts/<ID>/debit -H "Authorization: Bearer $TOKEN" \
+         -H "Content-Type: application/json" -d '{"amount":99999999}'
+
+    # Virement
+    curl -X POST $G/EBANK-SERVICE/accounts/transfer -H "Authorization: Bearer $TOKEN" \
+         -H "Content-Type: application/json" -d '{"fromAccountId":"<ID1>","toAccountId":"<ID2>","amount":300}'
+
+    # Historique
+    curl $G/EBANK-SERVICE/accounts/<ID>/operations -H "Authorization: Bearer $TOKEN"
+  </script>
+  <div class="callout warning">
+    <i class="bi bi-terminal"></i>
+    <div><strong>Accents dans un terminal Windows</strong><p>Un libellé comme « Crédit » tapé dans Git Bash peut être envoyé dans un mauvais encodage : le JSON est alors invalide (400 « Corps de requête JSON invalide »). Le navigateur envoie toujours de l'UTF-8 correct ; pour curl, utilisez un fichier : <code>--data-binary @body.json</code>.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

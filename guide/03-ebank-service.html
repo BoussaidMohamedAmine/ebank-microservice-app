@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 3 · Ebank Service · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Ebank Service</h1>
+  <p class="lead">Le service des comptes bancaires. Il introduit la communication entre micro-services avec OpenFeign et la tolérance aux pannes avec un circuit breaker.</p>
+  <div class="callout">
+    <i class="bi bi-signpost-split"></i>
+    <div><strong>Évolutions ultérieures</strong><p>Plus tard, ce service gère aussi les opérations crédit / débit / virement (<a href="10-operations.html">étape 10</a>), renvoie des erreurs JSON lisibles et protège ses endpoints : le client fait les opérations sur ses comptes, l’administrateur consulte (<a href="11-security-backend.html">étape 11</a>). Le client Feign relaie alors le token de l’utilisateur.</p></div>
+  </div>
+
+  <h2>Ce qui est nouveau</h2>
+  <ul>
+    <li>Un champ <code>@Transient</code> : une donnée qui vient d'un <strong>autre service</strong>, pas de la base.</li>
+    <li><strong>OpenFeign</strong> : appeler <code>customer-service</code> comme une simple méthode Java.</li>
+    <li><strong>Resilience4j</strong> : continuer à répondre quand <code>customer-service</code> est en panne.</li>
+    <li>Une requête dérivée Spring Data : <code>findByCustomerId</code>.</li>
+  </ul>
+
+  <h2>Pas à pas</h2>
+  <ol class="steps">
+    <li>
+      <h3>Dépendances supplémentaires</h3>
+      <p>Mêmes dépendances que <code>customer-service</code>, plus :</p>
+      <script type="text/x-code" data-lang="xml" data-file="ebank-service/pom.xml (extrait)">
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-openfeign</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+        </dependency>
+      </script>
+    </li>
+    <li>
+      <h3>Le modèle Customer (copie locale)</h3>
+      <p>ebank-service ne partage pas de code avec customer-service : il déclare sa propre classe, <strong>sans</strong> <code>@Entity</code>, juste pour recevoir le JSON.</p>
+      <script type="text/x-code" data-lang="java" data-file="model/Customer.java">
+        @Getter @Setter @AllArgsConstructor @NoArgsConstructor @Builder
+        public class Customer {
+            private Long id;
+            private String name;
+            private String email;
+        }
+      </script>
+      <div class="callout">
+        <i class="bi bi-info-circle"></i>
+        <div><strong>Pourquoi dupliquer ?</strong><p>Partager une librairie commune couplerait les déploiements des deux services. Chaque service garde son propre modèle : c'est le principe d'<em>autonomie</em> des micro-services.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>L'entité BankAccount</h3>
+      <script type="text/x-code" data-lang="java" data-file="entities/BankAccount.java">
+        @Entity
+        @Data @NoArgsConstructor
+        @AllArgsConstructor @Builder
+        public class BankAccount {
+            @Id
+            private String id;            // UUID généré par le service
+            private Date createdAt;
+            private Double balance;
+            private String type;          // "CURRENT-ACCOUNT" ou "SAVING-ACCOUNT"
+            private Long customerId;      // référence vers customer-service
+            @Transient                    // non stocké : rempli via OpenFeign
+            private Customer customer;
+        }
+      </script>
+      <p>La base ne stocke que <code>customerId</code>. Le champ <code>customer</code> est rempli à la demande, en appelant l'autre service.</p>
+    </li>
+    <li>
+      <h3>Le repository et sa requête dérivée</h3>
+      <script type="text/x-code" data-lang="java" data-file="repository/BankAccountRepository.java">
+        @Repository
+        public interface BankAccountRepository extends JpaRepository<BankAccount, String> {
+            List<BankAccount> findByCustomerId(Long customerId);
+        }
+      </script>
+      <p>Spring Data lit le <strong>nom de la méthode</strong> et génère la requête <code>SELECT … WHERE customer_id = ?</code>. Aucune ligne de SQL n'est nécessaire.</p>
+    </li>
+    <li>
+      <h3>Le client Feign avec circuit breaker</h3>
+      <script type="text/x-code" data-lang="java" data-file="feign/CustomerRestClient.java">
+        @FeignClient(name = "customer-service")
+        public interface CustomerRestClient {
+
+            @GetMapping("/customers/{id}")
+            @CircuitBreaker(name = "customerService", fallbackMethod = "getDefaultCustomer")
+            Customer getCustomerById(@PathVariable("id") Long id);
+
+            default Customer getDefaultCustomer(Long id, Exception exception) {
+                return new Customer(id, "NoName", "NoAddress");
+            }
+        }
+      </script>
+      <ul>
+        <li><code>@FeignClient(name = "customer-service")</code> : le nom est résolu via Eureka. Pas d'URL en dur.</li>
+        <li>L'annotation <code>@GetMapping</code> décrit l'appel HTTP à faire, exactement comme dans un controller.</li>
+        <li><code>@CircuitBreaker</code> : si l'appel échoue (service arrêté, timeout…), <code>getDefaultCustomer</code> est appelée. Sa signature doit reprendre les paramètres + une <code>Exception</code>.</li>
+        <li>Après plusieurs échecs, le circuit « s'ouvre » : les appels suivants passent directement par le fallback, sans attendre, pendant un moment.</li>
+      </ul>
+      <div class="callout danger">
+        <i class="bi bi-bug"></i>
+        <div><strong>Bug corrigé dans le projet</strong><p>La première version utilisait <code>@RequestParam("id")</code>. Feign envoyait alors <code>/customers/{id}?id=1</code> sans remplacer <code>{id}</code> dans le chemin : le client n'était jamais récupéré. Dans un client Feign, une variable de chemin s'écrit toujours <code>@PathVariable("id")</code>.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Activer Feign</h3>
+      <script type="text/x-code" data-lang="java" data-file="EbankServiceApplication.java">
+        @SpringBootApplication
+        @EnableFeignClients
+        public class EbankServiceApplication {
+
+            public static void main(String[] args) {
+                SpringApplication.run(EbankServiceApplication.class, args);
+            }
+
+            @Bean
+            CommandLineRunner commandLineRunner(BankAccountService bankAccountService) {
+                return args -> {
+                    for (int i = 1; i <= 3; i++) {          // pour chaque client 1..3
+                        for (int j = 1; j < 5; j++) {       // 4 comptes
+                            bankAccountService.saveBankAccount(BankAccount.builder()
+                                    .type(Math.random() > 0.5 ? "CURRENT-ACCOUNT" : "SAVING-ACCOUNT")
+                                    .balance(1000 + Math.random() * 60000)
+                                    .customerId((long) i)
+                                    .build());
+                        }
+                    }
+                };
+            }
+        }
+      </script>
+      <p><code>@EnableFeignClients</code> scanne les interfaces <code>@FeignClient</code> et crée leurs implémentations. Le runner crée 12 comptes de démo aux soldes aléatoires.</p>
+    </li>
+    <li>
+      <h3>Le service métier</h3>
+      <script type="text/x-code" data-lang="java" data-file="service/BankAccountServiceImpl.java">
+        @Service
+        @Transactional
+        public class BankAccountServiceImpl implements BankAccountService {
+            private BankAccountRepository bankAccountRepository;
+            private CustomerRestClient customerRestClient;
+
+            public BankAccountServiceImpl(BankAccountRepository bankAccountRepository,
+                                          CustomerRestClient customerRestClient) {
+                this.bankAccountRepository = bankAccountRepository;
+                this.customerRestClient = customerRestClient;
+            }
+
+            @Override
+            @McpTool(description = "get all Bank account")
+            public List<BankAccount> getBankAccounts() {
+                return bankAccountRepository.findAll();
+            }
+
+            @Override
+            @McpTool(description = "")
+            public List<BankAccount> findByCustomerId(Long customerId) {
+                return bankAccountRepository.findByCustomerId(customerId);
+            }
+
+            @Override
+            @McpTool(description = "Get a Bank account by id ")
+            public BankAccount getBankAccountById(@McpToolParam(description = "bank account id") String bankAccountId) {
+                BankAccount bankAccount = bankAccountRepository.findById(bankAccountId)
+                        .orElseThrow(() -> new RuntimeException("Account not found!"));
+                bankAccount.setCustomer(customerRestClient.getCustomerById(bankAccount.getCustomerId()));
+                return bankAccount;
+            }
+
+            @Override
+            @McpTool(description = "save Bank Account")
+            public BankAccount saveBankAccount(
+                    @McpToolParam(description = "bank account to save (balance , type , customer id )") BankAccount bankAccount) {
+                try {
+                    Customer customer = customerRestClient.getCustomerById(bankAccount.getCustomerId());
+                    bankAccount.setId(UUID.randomUUID().toString());
+                    bankAccount.setCreatedAt(new Date());
+                    return this.bankAccountRepository.save(bankAccount);
+                } catch (Exception e) {
+                    throw new RuntimeException(e.getMessage());
+                }
+            }
+        }
+      </script>
+      <ul>
+        <li><code>getBankAccountById</code> : charge le compte puis complète <code>customer</code> via Feign.</li>
+        <li><code>saveBankAccount</code> : vérifie le client, génère un UUID et la date de création.</li>
+      </ul>
+      <div class="callout warning">
+        <i class="bi bi-pencil-square"></i>
+        <div><strong>Amélioration conseillée</strong><p>L'outil <code>findByCustomerId</code> a une description vide. Le modèle s'en sort grâce au nom de la méthode, mais une description comme <code>"Liste les comptes d'un client à partir de son id"</code> rendrait l'agent plus fiable.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Le controller REST</h3>
+      <script type="text/x-code" data-lang="java" data-file="controllers/EbankRestController.java">
+        @RestController
+        public class EbankRestController {
+
+            @Autowired
+            private BankAccountService bankAccountService;
+
+            @GetMapping("/accounts")
+            public List<BankAccount> getBankAccounts() {
+                return bankAccountService.getBankAccounts();
+            }
+
+            @GetMapping("/accounts/{id}")
+            public BankAccount getBankAccountById(@PathVariable String id) {
+                return bankAccountService.getBankAccountById(id);
+            }
+
+            @GetMapping("/accounts/customer/{id}")
+            public List<BankAccount> getBankAccountByCustomerId(@PathVariable("id") Long customerId) {
+                return bankAccountService.findByCustomerId(customerId);
+            }
+
+            @PostMapping("/accounts")
+            public BankAccount saveBankAccount(@RequestBody BankAccount bankAccount) {
+                return bankAccountService.saveBankAccount(bankAccount);
+            }
+        }
+      </script>
+      <div class="callout danger">
+        <i class="bi bi-bug"></i>
+        <div><strong>Autre bug corrigé</strong><p>Pour <code>/accounts/customer/{id}</code>, le paramètre s'appelait <code>customerId</code> avec un simple <code>@PathVariable</code>. Le nom ne correspondant pas à <code>{id}</code>, Spring renvoyait une erreur 500. Solution : <code>@PathVariable("id") Long customerId</code>.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Configuration et tests</h3>
+      <script type="text/x-code" data-lang="ini" data-file="src/main/resources/application.properties">
+        spring.application.name=ebank-service
+        server.port=8083
+        spring.datasource.url=jdbc:h2:mem:accounts-db
+        spring.h2.console.enabled=true
+
+        spring.cloud.discovery.enabled=true
+        eureka.instance.prefer-ip-address=true
+        eureka.client.service-url.defaultZone=${EUREKA_URL:http://localhost:8761/eureka/}
+        spring.cloud.config.enabled=false
+
+        spring.ai.mcp.server.protocol=streamable
+      </script>
+      <script type="text/x-code" data-lang="bash">
+        curl http://localhost:8083/accounts
+        curl http://localhost:8083/accounts/customer/1
+        curl http://localhost:8083/accounts/<ID_DU_COMPTE>     # inclut "customer": {...}
+      </script>
+      <p>Pour voir le circuit breaker en action : arrêtez <code>customer-service</code> puis rappelez le détail d'un compte. Le champ <code>customer</code> vaut alors <code>{"name":"NoName","email":"NoAddress"}</code> au lieu d'une erreur 500.</p>
+      <p>Console H2 : <code>http://localhost:8083/h2-console</code>, JDBC URL <code>jdbc:h2:mem:accounts-db</code>, utilisateur <code>sa</code>, mot de passe vide.</p>
+    </li>
+  </ol>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

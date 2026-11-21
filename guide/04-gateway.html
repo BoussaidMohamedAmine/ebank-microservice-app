@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 4 · Gateway Service · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Gateway Service</h1>
+  <p class="lead">Le point d'entrée unique de l'application : un seul port à connaître, des routes générées automatiquement depuis Eureka, et le CORS géré à un seul endroit.</p>
+
+  <h2>Le rôle d'une API Gateway</h2>
+  <p>Sans gateway, le front devrait connaître l'adresse de chaque service (8082, 8083, 8050…) et chaque service devrait gérer le CORS. La gateway centralise :</p>
+  <ul>
+    <li>le <strong>routage</strong> : <code>/CUSTOMER-SERVICE/**</code> → customer-service ;</li>
+    <li>la <strong>répartition de charge</strong> entre plusieurs instances d'un même service ;</li>
+    <li>les préoccupations transverses : <strong>CORS</strong>, et demain authentification, limitation de débit, logs.</li>
+  </ul>
+
+  <h2>Pas à pas</h2>
+  <ol class="steps">
+    <li>
+      <h3>Dépendances</h3>
+      <script type="text/x-code" data-lang="xml" data-file="gateway-service/pom.xml (extrait)">
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-gateway-server-webflux</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+      </script>
+      <div class="callout warning">
+        <i class="bi bi-exclamation-triangle"></i>
+        <div><strong>Pas de spring-boot-starter-web</strong><p>La gateway WebFlux tourne sur Netty, en mode réactif. Ajouter le starter MVC (Tomcat) dans le même projet provoque un conflit au démarrage.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Routes dynamiques depuis Eureka</h3>
+      <script type="text/x-code" data-lang="java" data-file="GatewayServiceApplication.java">
+        @SpringBootApplication
+        public class GatewayServiceApplication {
+
+            public static void main(String[] args) {
+                SpringApplication.run(GatewayServiceApplication.class, args);
+            }
+
+            @Bean
+            DiscoveryClientRouteDefinitionLocator routes(ReactiveDiscoveryClient rdc,
+                                                         DiscoveryLocatorProperties dp) {
+                return new DiscoveryClientRouteDefinitionLocator(rdc, dp);
+            }
+        }
+      </script>
+      <p>Ce bean lit le registre Eureka et crée <strong>une route par service</strong>. Pour un service <code>CUSTOMER-SERVICE</code>, la route générée :</p>
+      <ul>
+        <li>accepte le chemin <code>/CUSTOMER-SERVICE/**</code> ;</li>
+        <li>retire le premier segment (<code>/CUSTOMER-SERVICE</code>) ;</li>
+        <li>transmet à <code>lb://CUSTOMER-SERVICE</code> : <code>lb</code> = <em>load balancer</em>, qui choisit une instance via Eureka.</li>
+      </ul>
+      <script type="text/x-code" data-lang="bash">
+        curl http://localhost:9999/CUSTOMER-SERVICE/customers
+        curl http://localhost:9999/EBANK-SERVICE/accounts
+        curl "http://localhost:9999/EBANK-BOT/chat?query=bonjour"
+      </script>
+      <p>Un nouveau service enregistré dans Eureka devient joignable via la gateway <strong>sans aucune modification</strong>.</p>
+    </li>
+    <li>
+      <h3>Alternative : routes statiques</h3>
+      <p>Avant d'utiliser Eureka, les routes étaient déclarées à la main (bloc conservé en commentaire dans <code>application.yaml</code>) :</p>
+      <script type="text/x-code" data-lang="yaml" data-file="application.yaml (version statique, commentée)">
+        spring:
+          cloud:
+            gateway:
+              server:
+                webflux:
+                  routes:
+                    - id: r1
+                      uri: http://localhost:8082
+                      predicates:
+                        - Path=/customers/**
+                    - id: r2
+                      uri: http://localhost:8083
+                      predicates:
+                        - Path=/accounts/**
+      </script>
+      <p>Plus lisible (<code>/customers</code> au lieu de <code>/CUSTOMER-SERVICE/customers</code>), mais chaque adresse est en dur. On peut combiner les deux : <code>uri: lb://CUSTOMER-SERVICE</code> garde la découverte tout en offrant une URL propre.</p>
+    </li>
+    <li>
+      <h3>CORS global</h3>
+      <script type="text/x-code" data-lang="yaml" data-file="src/main/resources/application.yaml">
+        spring:
+          cloud:
+            gateway:
+              server:
+                webflux:
+                  globalcors:
+                    cors-configurations:
+                      '[/**]':
+                        allowedOrigins: "*"
+                        allowedMethods: "*"
+                        allowedHeaders: "*"
+      </script>
+      <p>En développement, le front tourne sur <code>localhost:4200</code> et appelle <code>localhost:9999</code> : deux origines différentes. Le navigateur bloque la réponse si la gateway n'envoie pas les en-têtes CORS. Cette configuration les ajoute pour toutes les routes.</p>
+      <div class="callout">
+        <i class="bi bi-shield-lock"></i>
+        <div><strong>En production</strong><p><code>"*"</code> est pratique mais trop permissif. Restreignez <code>allowedOrigins</code> au domaine du front. Avec Docker, le problème disparaît : nginx sert le front et relaie <code>/api</code> vers la gateway sur la <em>même</em> origine.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Configuration de base</h3>
+      <script type="text/x-code" data-lang="ini" data-file="src/main/resources/application.properties">
+        spring.application.name=gateway-service
+        server.port=9999
+        spring.cloud.discovery.enabled=true
+
+        # Adresse d'Eureka (surchargée par EUREKA_URL dans Docker)
+        eureka.client.service-url.defaultZone=${EUREKA_URL:http://localhost:8761/eureka/}
+
+        # Découverte plus rapide des services (défaut : 30 s + 35 s de cache)
+        eureka.client.registry-fetch-interval-seconds=5
+        spring.cloud.loadbalancer.cache.ttl=5s
+      </script>
+      <p>Par défaut, la gateway relit Eureka toutes les 30 s et son load balancer garde un cache de 35 s : un service qui vient de démarrer pouvait renvoyer <strong>404 pendant plus d'une minute</strong>. Avec ces deux réglages, il est routé environ 4 s après être devenu disponible.</p>
+    </li>
+  </ol>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

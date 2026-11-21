@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dépannage · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Dépannage</h1>
+  <p class="lead">Les erreurs réellement rencontrées pendant la construction du projet, leur cause et leur solution.</p>
+
+  <h2>Le bot ne démarre pas : Could not resolve placeholder 'TELEGRAM_TOKEN'</h2>
+  <p><strong>Symptôme</strong> : <code>ebank-bot</code> s'arrête avec <code>exit code: 1</code> ; plus haut dans le log : <code>PlaceholderResolutionException: Could not resolve placeholder 'TELEGRAM_TOKEN'</code>.</p>
+  <p><strong>Cause</strong> : <code>telegram.token=${TELEGRAM_TOKEN}</code> sans valeur par défaut, et la variable n'existe pas.</p>
+  <p><strong>Solution</strong> : valeur par défaut vide, bean conditionnel, auto-configuration Discord désactivée par défaut (voir <a href="05-ebank-bot.html#rendre-les-bots-optionnels">étape 5</a>).</p>
+  <script type="text/x-code" data-lang="ini">telegram.token=${TELEGRAM_TOKEN:}</script>
+  <div class="callout tip"><i class="bi bi-lightbulb"></i><div><p>Le message <code>Failed to execute goal … exit code: 1</code> de Maven ne dit jamais la cause : remontez dans le log jusqu'à <code>APPLICATION FAILED TO START</code> ou au premier <code>Caused by</code>.</p></div></div>
+
+  <h2>Le client d'un compte est toujours vide (Feign)</h2>
+  <p><strong>Cause</strong> : <code>@RequestParam("id")</code> dans le client Feign sur <code>@GetMapping("/customers/{id}")</code>. Feign n'a pas substitué <code>{id}</code> dans le chemin.</p>
+  <p><strong>Solution</strong> : <code>Customer getCustomerById(@PathVariable("id") Long id);</code></p>
+
+  <h2>Erreur 500 sur /accounts/customer/{id}</h2>
+  <p><strong>Cause</strong> : <code>@PathVariable Long customerId</code> alors que la variable de l'URL s'appelle <code>id</code>.</p>
+  <p><strong>Solution</strong> : <code>@PathVariable("id") Long customerId</code>.</p>
+
+  <h2>NullInjectorError: No provider for HttpClient</h2>
+  <p><strong>Cause</strong> : <code>provideHttpClient()</code> absent de <code>app.config.ts</code>.</p>
+  <p><strong>Solution</strong> : ajouter <code>provideHttpClient(withFetch())</code> aux providers. Dans les tests : <code>provideHttpClient(), provideHttpClientTesting()</code>.</p>
+
+  <h2>Erreur CORS dans le navigateur</h2>
+  <p><strong>Symptôme</strong> : <em>blocked by CORS policy: No 'Access-Control-Allow-Origin' header</em> en appelant <code>localhost:9999</code> depuis <code>localhost:4200</code>.</p>
+  <p><strong>Solution</strong> : le bloc <code>globalcors</code> dans <code>gateway-service/application.yaml</code>. Appelez toujours la gateway, pas les services directement (ils n'ont pas de configuration CORS).</p>
+
+  <h2>404 sur la gateway juste après le démarrage</h2>
+  <p><strong>Symptôme</strong> : <code>Http failure response for …/api/EBANK-SERVICE/accounts: 404</code> alors que le service est <code>UP</code> dans Eureka et répond en direct sur son port.</p>
+  <p><strong>Cause</strong> : la gateway ne relit le registre Eureka que toutes les 30 s par défaut, et son load balancer garde un cache de 35 s. Un service qui vient de (re)démarrer peut donc rester introuvable pendant plus d'une minute.</p>
+  <p><strong>Solution</strong> : réduire ces délais dans la gateway (le délai mesuré passe à ~4 s) :</p>
+  <script type="text/x-code" data-lang="ini" data-file="gateway-service/src/main/resources/application.properties">
+    eureka.client.registry-fetch-interval-seconds=5
+    spring.cloud.loadbalancer.cache.ttl=5s
+  </script>
+  <p>Si le 404 persiste, vérifiez que le service apparaît sur <a href="http://localhost:8761">localhost:8761</a>.</p>
+
+  <h2 id="gateway-404-dans-docker">404 persistant dans Docker : un seul service dans Eureka</h2>
+  <p><strong>Symptôme</strong> : le front affiche <code>Http failure response for http://localhost:8080/api/CUSTOMER-SERVICE/customers: 404</code>. Dans Eureka, seul <code>EBANK-BOT</code> apparaît.</p>
+  <p><strong>Diagnostic</strong> :</p>
+  <script type="text/x-code" data-lang="bash">
+    docker compose logs customer-service | grep -i eureka
+    # ... serviceUrl='http://localhost:8761/eureka/' ... Connection refused
+  </script>
+  <p><strong>Cause</strong> : <code>EUREKA_CLIENT_SERVICEURL_DEFAULTZONE</code> est converti en clé <code>defaultzone</code> ; Eureka lit <code>defaultZone</code> et retombe sur <code>localhost</code>, c'est-à-dire le conteneur lui-même. Seul le bot fonctionnait car son fichier déclarait déjà <code>defaultZone</code>.</p>
+  <p><strong>Solution</strong> :</p>
+  <script type="text/x-code" data-lang="ini" data-file="application.properties (chaque client Eureka)">
+    eureka.client.service-url.defaultZone=${EUREKA_URL:http://localhost:8761/eureka/}
+  </script>
+  <script type="text/x-code" data-lang="yaml" data-file="docker-compose.yml">
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka/
+  </script>
+
+  <h2>Le chatbot ne joint pas Ollama depuis Docker</h2>
+  <p><strong>Cause</strong> : sous certaines configurations, Ollama n'écoute que sur <code>127.0.0.1</code> de la machine hôte.</p>
+  <p><strong>Solutions</strong> : lancer Ollama avec <code>OLLAMA_HOST=0.0.0.0</code>, ou utiliser l'Ollama conteneurisé (<a href="08-docker.html#ollama-dans-docker">profil ollama</a>).</p>
+
+  <h2>Le chatbot répond « Error » ou met très longtemps</h2>
+  <ul>
+    <li>Vérifier qu'Ollama tourne : <code>ollama list</code> doit afficher <code>granite4.1:8b</code>.</li>
+    <li>Le premier appel charge le modèle en mémoire : il peut prendre plusieurs dizaines de secondes.</li>
+    <li>customer-service et ebank-service doivent tourner (outils MCP).</li>
+    <li>Lire les logs : <code>docker compose logs -f ebank-bot</code>.</li>
+  </ul>
+
+  <h2>Avertissement de budget Angular</h2>
+  <p><strong>Symptôme</strong> : <code>bundle initial exceeded maximum budget</code> ou <code>chat.css exceeded maximum budget</code>.</p>
+  <p><strong>Solution</strong> : ce ne sont que des avertissements. Le bundle est passé sous 500 kB en retirant Bootstrap ; les styles partagés ont été déplacés dans <code>styles.css</code> et le seuil par composant porté à 6 kB dans <code>angular.json</code>. Quand les nouveaux écrans ont fait remonter le bundle à 527 kB, le chargement à la demande des pages (<code>loadComponent</code>, <a href="12-security-frontend.html">étape 12</a>) l'a ramené à 396 kB.</p>
+
+  <h2>401 sur tous les appels après l'étape 11</h2>
+  <p><strong>Symptôme</strong> : <code>curl http://localhost:9999/EBANK-SERVICE/accounts</code> répond 401 alors que tout marchait avant.</p>
+  <p><strong>Cause</strong> : c'est voulu. Avec Spring Security, chaque endpoint exige un token.</p>
+  <p><strong>Solution</strong> : se connecter d'abord (<code>POST /AUTH-SERVICE/auth/login</code>) puis envoyer <code>Authorization: Bearer &lt;token&gt;</code>. Voir <a href="api-reference.html#authentification">Référence API</a>.</p>
+
+  <h2>403 « Accès refusé »</h2>
+  <p><strong>Cause</strong> : le token est valide, mais le rôle ne convient pas (un client qui appelle <code>/accounts</code>) ou la donnée appartient à un autre client.</p>
+  <p><strong>Solution</strong> : utiliser un compte administrateur, ou les endpoints <code>/me/accounts</code> et <code>/me/operations</code> pour un client.</p>
+
+  <h2>Déconnecté sans raison dans le front</h2>
+  <p><strong>Cause</strong> : le token a expiré (8 h) ou a été signé avec un autre secret (par exemple après avoir changé <code>JWT_SECRET</code>). Le service répond 401, l'intercepteur Angular déconnecte et affiche « Votre session a expiré ».</p>
+  <p><strong>Solution</strong> : se reconnecter. Vérifier que <code>JWT_SECRET</code> est <strong>identique</strong> dans tous les services.</p>
+
+  <h2>500 « Connection refused » après avoir recréé un conteneur</h2>
+  <p><strong>Symptôme</strong> : après <code>docker compose up -d --build ebank-service</code>, la gateway renvoie 500 ; ses logs montrent <code>Connection refused: ebank-service/172.25.0.7:8083</code> alors que le conteneur a désormais une autre IP.</p>
+  <p><strong>Cause</strong> : la gateway joignait les services par leur nom DNS et gardait l'ancienne IP en cache (le DNS de Docker annonce 600 s).</p>
+  <p><strong>Solution</strong> (déjà en place) : les services s'enregistrent dans Eureka avec l'IP réelle de leur conteneur.</p>
+  <script type="text/x-code" data-lang="dockerfile" data-file="Dockerfile de chaque service Spring">
+    ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -Deureka.instance.ip-address=$(hostname -i) -jar app.jar"]
+  </script>
+  <p>Et dans <code>nginx.conf</code> : <code>resolver 127.0.0.11 valid=10s;</code> avec une variable dans <code>proxy_pass</code>. Détails dans <a href="08-docker.html">l'étape 8</a>.</p>
+
+  <h2>« MCP session with server terminated » dans le chatbot</h2>
+  <p><strong>Cause</strong> : <code>ebank-service</code> ou <code>customer-service</code> a redémarré ; le bot garde une session MCP vers l'ancienne instance.</p>
+  <p><strong>Solution</strong> : <code>docker compose restart ebank-bot</code> après avoir redémarré un service qui expose des outils MCP.</p>
+
+  <h2>« Network unreachable » vers Ollama</h2>
+  <p><strong>Cause</strong> : Ollama n'est pas lancé sur la machine hôte (vérifier : <code>curl http://localhost:11434/api/tags</code>).</p>
+  <p><strong>Solution</strong> : <code>ollama serve</code>, ou utiliser l'Ollama conteneurisé (<a href="08-docker.html#ollama-dans-docker">profil ollama</a>).</p>
+
+  <h2>Les données de démo sont dupliquées</h2>
+  <p><strong>Cause</strong> : avec PostgreSQL, la base n'est plus vide au redémarrage ; un <code>CommandLineRunner</code> sans garde recrée les données à chaque fois.</p>
+  <p><strong>Solution</strong> : ne créer les données que si la table est vide (<code>if (!service.getAll().isEmpty()) return;</code>). Pour tout réinitialiser : <code>docker compose down -v</code> (supprime les volumes et donc les données).</p>
+
+  <h2>Un nouveau client reçoit l'id 52</h2>
+  <p>Comportement normal : Hibernate réserve les identifiants de séquence par blocs de 50 et abandonne le bloc entamé au redémarrage. Voir <a href="09-postgresql.html#bon-a-savoir">étape 9</a>.</p>
+
+  <h2>400 « Corps de requête JSON invalide » avec curl</h2>
+  <p><strong>Cause</strong> : sous Windows (Git Bash), un texte accentué tapé dans la commande peut être envoyé dans un mauvais encodage.</p>
+  <p><strong>Solution</strong> : mettre le JSON dans un fichier UTF-8 et l'envoyer avec <code>--data-binary @body.json</code>. Le navigateur, lui, envoie toujours de l'UTF-8 correct.</p>
+
+  <h2>« Client créé, mais l'accès n'a pas pu être créé »</h2>
+  <p><strong>Cause</strong> : la fiche a été créée dans <code>customer-service</code>, mais <code>auth-service</code> a refusé les identifiants (le plus souvent 409 : identifiant déjà utilisé).</p>
+  <p><strong>Solution</strong> : la fenêtre reste ouverte avec l'erreur ; choisir un autre identifiant. La fiche n'est pas perdue.</p>
+
+  <h2>git push ne fait rien</h2>
+  <p><strong>Symptôme</strong> : <code>git push -u origin main</code> ne renvoie aucun message (un push réussi affiche toujours au moins <em>Everything up-to-date</em>).</p>
+  <ul>
+    <li>Vérifier le résultat : <code>git status</code> doit dire <em>up to date with 'origin/main'</em>.</li>
+    <li>Réinitialiser le gestionnaire d'identifiants : <code>git config --global credential.helper manager</code>.</li>
+    <li>Supprimer l'ancienne entrée <code>git:https://github.com</code> dans le Gestionnaire d'identifiants Windows.</li>
+    <li>Diagnostiquer : <code>set GIT_TRACE=1</code> puis relancer le push.</li>
+    <li>Un dépôt <strong>public</strong> exige quand même une authentification pour <em>écrire</em> (token GitHub).</li>
+  </ul>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 9 · Migrer vers PostgreSQL · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Migrer vers PostgreSQL</h1>
+  <p class="lead">Remplacer les bases H2 en mémoire par une vraie base PostgreSQL conteneurisée, sans casser le lancement local, et en gardant une base par micro-service.</p>
+
+  <h2>Pourquoi migrer ?</h2>
+  <p>Jusqu'ici, chaque service utilisait <strong>H2 en mémoire</strong> : pratique pour démarrer, mais toutes les données disparaissent à chaque redémarrage. Dès qu'on ajoute des opérations bancaires et des comptes utilisateurs, il faut que les données <strong>persistent</strong>.</p>
+  <table>
+    <thead><tr><th></th><th>H2 en mémoire</th><th>PostgreSQL</th></tr></thead>
+    <tbody>
+      <tr><td>Installation</td><td>Aucune (une dépendance)</td><td>Un conteneur Docker</td></tr>
+      <tr><td>Persistance</td><td><span class="badge red">Perdue au redémarrage</span></td><td><span class="badge green">Conservée (volume Docker)</span></td></tr>
+      <tr><td>Usage</td><td>Tests, démo rapide</td><td>Production, données réelles</td></tr>
+      <tr><td>Outils</td><td>Console web H2</td><td><code>psql</code>, pgAdmin, DBeaver…</td></tr>
+    </tbody>
+  </table>
+
+  <h2>La stratégie retenue</h2>
+  <ul>
+    <li><strong>Un seul serveur PostgreSQL</strong> (un conteneur) pour rester léger…</li>
+    <li>…mais <strong>une base par service</strong> : <code>customer_db</code>, <code>ebank_db</code>, <code>auth_db</code>. Un service ne lit jamais la base d'un autre : il passe par son API (Feign, REST). C'est le principe <em>database per service</em>.</li>
+    <li><strong>H2 reste la valeur par défaut</strong> : sans Docker, <code>mvnw spring-boot:run</code> fonctionne toujours sans rien installer.</li>
+  </ul>
+  <div class="callout">
+    <i class="bi bi-lightbulb"></i>
+    <div><strong>Le code Java ne change pas</strong><p>Grâce à JPA, les entités et les repositories sont indépendants de la base. Hibernate génère le SQL adapté à PostgreSQL ou à H2. La migration ne touche que les dépendances, la configuration et Docker.</p></div>
+  </div>
+
+  <h2>Pas à pas</h2>
+  <ol class="steps">
+    <li>
+      <h3>Ajouter le driver PostgreSQL</h3>
+      <p>Dans le <code>pom.xml</code> de <code>customer-service</code>, <code>ebank-service</code> et <code>auth-service</code>. La version est gérée par Spring Boot.</p>
+      <script type="text/x-code" data-lang="xml" data-file="customer-service/pom.xml">
+        <!-- Base PostgreSQL (Docker) ; H2 reste la base par défaut en local -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+      </script>
+      <p><code>runtime</code> : le driver n'est pas utilisé dans le code, seulement chargé au démarrage par Spring à partir de l'URL JDBC.</p>
+    </li>
+    <li>
+      <h3>Rendre la source de données configurable</h3>
+      <script type="text/x-code" data-lang="ini" data-file="ebank-service/src/main/resources/application.properties">
+        # Base de données : H2 en mémoire par défaut, PostgreSQL dans Docker (DB_URL)
+        spring.datasource.url=${DB_URL:jdbc:h2:mem:accounts-db}
+        spring.datasource.username=${DB_USER:sa}
+        spring.datasource.password=${DB_PASSWORD:}
+        # Crée / met à jour les tables à partir des entités JPA
+        spring.jpa.hibernate.ddl-auto=update
+      </script>
+      <table>
+        <thead><tr><th>Syntaxe</th><th>Signification</th></tr></thead>
+        <tbody>
+          <tr><td><code>${DB_URL:jdbc:h2:mem:accounts-db}</code></td><td>Valeur de la variable d'environnement <code>DB_URL</code> si elle existe, sinon l'URL H2 après les <code>:</code>.</td></tr>
+          <tr><td><code>${DB_USER:sa}</code></td><td><code>sa</code> est l'utilisateur par défaut de H2.</td></tr>
+          <tr><td><code>${DB_PASSWORD:}</code></td><td>Rien après <code>:</code> → mot de passe vide par défaut.</td></tr>
+        </tbody>
+      </table>
+      <p>Spring Boot reconnaît le type de base grâce au préfixe de l'URL (<code>jdbc:h2:</code> ou <code>jdbc:postgresql:</code>) et choisit seul le driver et le dialecte Hibernate.</p>
+      <div class="callout warning">
+        <i class="bi bi-exclamation-triangle"></i>
+        <div><strong>ddl-auto=update</strong><p>Hibernate crée les tables manquantes et ajoute les colonnes nouvelles au démarrage. Parfait pour apprendre ; en production on préfère un outil de migration versionné (<strong>Flyway</strong> ou <strong>Liquibase</strong>), car <code>update</code> ne supprime ni ne renomme jamais rien.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Protéger les données de démonstration</h3>
+      <p>Avec H2, les <code>CommandLineRunner</code> recréaient les données à chaque démarrage, sur une base vide. Avec PostgreSQL, la base n'est plus vide au deuxième démarrage : sans protection, on aurait 6, puis 9, puis 12 clients…</p>
+      <script type="text/x-code" data-lang="java" data-file="CustomerServiceApplication.java">
+        @Bean
+        CommandLineRunner commandLineRunner(CustomerService customerService) {
+            return args -> {
+                // Données de démo uniquement si la base est vide (PostgreSQL conserve les données)
+                if (!customerService.getAllCustomers().isEmpty()) return;
+                List<String> names = List.of("Mohammed", "Amine", "Yassine");
+                names.forEach(name -> customerService.saveCustomer(Customer.builder()
+                        .name(name).email(name + "@gmail.com").build()));
+            };
+        }
+      </script>
+      <p>Même garde dans <code>ebank-service</code> (<code>getBankAccounts().isEmpty()</code>) et <code>auth-service</code> (<code>users.count() &gt; 0</code>).</p>
+    </li>
+    <li>
+      <h3>Le script de création des bases</h3>
+      <script type="text/x-code" data-lang="sql" data-file="docker/postgres/init.sql">
+        -- Exécuté une seule fois, à la création du volume PostgreSQL.
+        -- Une base par micro-service (principe "database per service").
+        CREATE DATABASE customer_db;
+        CREATE DATABASE ebank_db;
+        CREATE DATABASE auth_db;
+      </script>
+      <p>L'image officielle exécute automatiquement tout fichier <code>.sql</code> placé dans <code>/docker-entrypoint-initdb.d/</code>, <strong>uniquement</strong> quand le dossier de données est vide (premier démarrage).</p>
+    </li>
+    <li>
+      <h3>Le service PostgreSQL dans Docker Compose</h3>
+      <script type="text/x-code" data-lang="yaml" data-file="docker-compose.yml (extrait)">
+        postgres:
+          image: postgres:17-alpine
+          restart: unless-stopped
+          networks: [ebank]
+          environment:
+            POSTGRES_USER: ${DB_USER:-ebank}
+            POSTGRES_PASSWORD: ${DB_PASSWORD:-ebank}
+            POSTGRES_DB: postgres
+          ports: ["5432:5432"]
+          volumes:
+            - pgdata:/var/lib/postgresql/data
+            # Crée customer_db, ebank_db et auth_db au premier démarrage
+            - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+          healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ebank} -d postgres"]
+            interval: 5s
+            timeout: 5s
+            retries: 20
+
+      volumes:
+        pgdata:
+      </script>
+      <ul>
+        <li><code>pgdata</code> est un <strong>volume nommé</strong> : les données survivent à <code>docker compose down</code> et à la recréation du conteneur.</li>
+        <li><code>pg_isready</code> : le healthcheck indique quand PostgreSQL accepte les connexions.</li>
+        <li><code>:ro</code> : le script est monté en lecture seule.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>Brancher chaque service sur sa base</h3>
+      <script type="text/x-code" data-lang="yaml" data-file="docker-compose.yml (extrait)">
+        x-spring-service: &spring-service
+          environment: &spring-env
+            DB_USER: ${DB_USER:-ebank}
+            DB_PASSWORD: ${DB_PASSWORD:-ebank}
+            # ...
+
+        ebank-service:
+          <<: *spring-service
+          environment:
+            <<: *spring-env
+            DB_URL: jdbc:postgresql://postgres:5432/ebank_db
+          depends_on:
+            postgres: { condition: service_healthy }
+            # ...
+      </script>
+      <p><code>postgres</code> dans l'URL est le <strong>nom du service Compose</strong>, résolu par le DNS interne de Docker. Chaque service reçoit sa propre base ; <code>depends_on … service_healthy</code> garantit que PostgreSQL est prêt avant le démarrage de Spring.</p>
+    </li>
+  </ol>
+
+  <h2>Vérifier</h2>
+  <script type="text/x-code" data-lang="bash">
+    docker compose up -d --build
+
+    # Lister les bases
+    docker compose exec postgres psql -U ebank -d postgres -c "\l"
+
+    # Compter les données
+    docker compose exec postgres psql -U ebank -d ebank_db -c "select count(*) from bank_account;"
+    docker compose exec postgres psql -U ebank -d auth_db  -c "select username, role, customer_id from app_users;"
+  </script>
+  <p>Test de persistance : faites une opération dans l'interface, puis <code>docker compose restart ebank-service</code> (ou même <code>docker compose down</code> puis <code>up -d</code>) : l'opération est toujours là.</p>
+
+  <h3>Interface graphique : pgAdmin</h3>
+  <script type="text/x-code" data-lang="bash">docker compose --profile tools up -d</script>
+  <p>Ouvrez <a href="http://localhost:5050">http://localhost:5050</a> (<code>admin@ebank.ma</code> / <code>admin</code>), puis <em>Add New Server</em> : hôte <code>postgres</code>, utilisateur <code>ebank</code>, mot de passe <code>ebank</code>. Le service porte <code>profiles: [tools]</code> : il ne démarre que sur demande.</p>
+
+  <h3>Des tables nommées automatiquement</h3>
+  <table>
+    <thead><tr><th>Entité Java</th><th>Table</th><th>Base</th></tr></thead>
+    <tbody>
+      <tr><td><code>Customer</code></td><td><code>customer</code></td><td><code>customer_db</code></td></tr>
+      <tr><td><code>BankAccount</code></td><td><code>bank_account</code></td><td><code>ebank_db</code></td></tr>
+      <tr><td><code>AccountOperation</code></td><td><code>account_operation</code></td><td><code>ebank_db</code></td></tr>
+      <tr><td><code>AppUser</code> (<code>@Table(name = "app_users")</code>)</td><td><code>app_users</code></td><td><code>auth_db</code></td></tr>
+    </tbody>
+  </table>
+  <p>Spring convertit le <em>camelCase</em> en <em>snake_case</em> (<code>customerId</code> → <code>customer_id</code>). <code>user</code> étant un mot réservé en PostgreSQL, l'entité des utilisateurs a un nom de table explicite.</p>
+
+  <h2>Bon à savoir</h2>
+  <div class="callout">
+    <i class="bi bi-123"></i>
+    <div><strong>Pourquoi un nouveau client reçoit l'id 52 ?</strong><p><code>@GeneratedValue</code> utilise une <em>séquence</em> PostgreSQL ; Hibernate réserve les identifiants par blocs de 50 pour éviter d'interroger la base à chaque insertion. Au redémarrage du service, le bloc entamé est abandonné : on passe de 3 à 52. C'est normal et sans conséquence. Pour des ids consécutifs : <code>@GeneratedValue(strategy = GenerationType.IDENTITY)</code> (choisi pour <code>AccountOperation</code> et <code>AppUser</code>).</p></div>
+  </div>
+  <div class="callout danger">
+    <i class="bi bi-trash"></i>
+    <div><strong>Repartir de zéro</strong><p><code>docker compose down -v</code> supprime aussi les volumes, donc <strong>toutes les données</strong>. Au prochain démarrage, <code>init.sql</code> recrée les bases et les services les données de démo.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

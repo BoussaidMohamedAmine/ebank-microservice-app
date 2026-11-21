@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 5 · Agent IA · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Agent IA, Telegram & Discord</h1>
+  <p class="lead">Un agent Spring AI qui répond en langage naturel en appelant les micro-services comme des outils MCP, puis branché sur trois canaux : REST, Telegram et Discord.</p>
+  <div class="callout">
+    <i class="bi bi-signpost-split"></i>
+    <div><strong>Évolutions ultérieures</strong><p>Depuis l’<a href="11-security-backend.html">étape 11</a>, <code>/chat</code> est réservé aux administrateurs et chaque utilisateur a sa propre mémoire de conversation. L’agent dispose aussi d’un outil pour lire les opérations d’un compte (<a href="10-operations.html">étape 10</a>).</p></div>
+  </div>
+
+  <h2>Les notions clés</h2>
+  <table>
+    <thead><tr><th>Notion</th><th>Dans le projet</th></tr></thead>
+    <tbody>
+      <tr><td><strong>LLM</strong> (modèle de langage)</td><td><code>granite4.1:8b</code> servi par Ollama en local.</td></tr>
+      <tr><td><strong>ChatClient</strong></td><td>API fluide de Spring AI pour envoyer un prompt et lire la réponse.</td></tr>
+      <tr><td><strong>System prompt</strong></td><td>Instructions permanentes : rôle de l'assistant, règles à respecter.</td></tr>
+      <tr><td><strong>Mémoire</strong></td><td><code>MessageChatMemoryAdvisor</code> renvoie l'historique au modèle à chaque message.</td></tr>
+      <tr><td><strong>Outil</strong> (<em>tool calling</em>)</td><td>Fonction que le modèle peut demander d'exécuter ; ici les <code>@McpTool</code> des services.</td></tr>
+      <tr><td><strong>MCP</strong></td><td>Protocole standard pour exposer/découvrir ces outils ; le bot est <em>client</em>, les services sont <em>serveurs</em>.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Construire l'agent</h2>
+  <ol class="steps">
+    <li>
+      <h3>Dépendances</h3>
+      <script type="text/x-code" data-lang="xml" data-file="ebank-bot/pom.xml (extrait)">
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-ollama</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
+        </dependency>
+      </script>
+    </li>
+    <li>
+      <h3>Choisir le modèle</h3>
+      <script type="text/x-code" data-lang="ini" data-file="src/main/resources/application.properties (modèle)">
+        spring.application.name=ebank-bot
+        server.port=8050
+
+        # Local avec Ollama (actif)
+        spring.ai.model.chat=ollama
+        spring.ai.ollama.base-url=http://localhost:11434
+        spring.ai.ollama.chat.model=granite4.1:8b
+
+        # Cloud avec Groq (API compatible OpenAI) — décommenter pour l'utiliser
+        #spring.ai.model.chat=openai
+        #spring.ai.openai.api-key=${GROQ_API_KEY}
+        #spring.ai.openai.base-url=https://api.groq.com/openai/v1
+        #spring.ai.openai.chat.model=openai/gpt-oss-20b
+        #spring.ai.openai.chat.temperature=0.1
+      </script>
+      <p>Les deux starters sont présents ; <code>spring.ai.model.chat</code> choisit lequel est actif. Passer du local au cloud ne demande que de modifier ces lignes.</p>
+      <script type="text/x-code" data-lang="bash">
+        ollama pull granite4.1:8b
+        ollama serve
+      </script>
+    </li>
+    <li>
+      <h3>Se connecter aux serveurs MCP</h3>
+      <script type="text/x-code" data-lang="ini" data-file="application.properties (MCP)">
+        spring.ai.mcp.client.streamable-http.connections.customer.url=http://localhost:8082
+        spring.ai.mcp.client.streamable-http.connections.customer.endpoint=/mcp
+
+        spring.ai.mcp.client.streamable-http.connections.account.url=http://localhost:8083
+        spring.ai.mcp.client.streamable-http.connections.account.endpoint=/mcp
+      </script>
+      <p>Deux connexions nommées (<code>customer</code> et <code>account</code>). Au démarrage, le client MCP récupère la liste des outils de chaque serveur et expose l'ensemble sous la forme d'un bean <code>ToolCallbackProvider</code>.</p>
+      <div class="callout warning">
+        <i class="bi bi-exclamation-triangle"></i>
+        <div><strong>Ordre de démarrage</strong><p>customer-service et ebank-service doivent tourner <strong>avant</strong> le bot, sinon la connexion MCP échoue au démarrage.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>L'agent</h3>
+      <script type="text/x-code" data-lang="java" data-file="agents/EbankAiAgent.java">
+        @Service
+        public class EbankAiAgent {
+
+            private final ChatClient chatClient;
+
+            public EbankAiAgent(ChatClient.Builder builder,
+                                ChatMemory chatMemory,
+                                ToolCallbackProvider tools) {
+                this.chatClient = builder
+                        .defaultSystem("""
+                                Tu es l'assistant d'une banque. Tu réponds aux questions sur les
+                                clients et les comptes bancaires en utilisant les outils disponibles.
+
+                                Règles :
+                                - Utilise toujours les outils pour obtenir les données. Ne devine jamais.
+                                - N'invente JAMAIS un identifiant. Si tu n'as pas l'ID d'un client,
+                                  récupère d'abord la liste des clients et trouve son ID.
+                                - Pour les comptes d'un client donné par son nom : 1) liste les clients,
+                                  2) trouve son ID, 3) appelle l'outil des comptes avec cet ID.
+                                - Si, après avoir utilisé les outils, tu ne trouves rien, dis-le clairement.
+                                - Réponds dans la langue de l'utilisateur.
+                                """)
+                        .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                        .defaultTools(tools)
+                        .build();
+            }
+
+            public String chat(Prompt query, String conversationId) {
+                return chatClient.prompt(query)
+                        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                        .call()
+                        .content();
+            }
+        }
+      </script>
+      <ul>
+        <li><code>ChatClient.Builder</code> est fourni par Spring AI, déjà configuré pour Ollama.</li>
+        <li><code>ChatMemory</code> : implémentation en mémoire auto-configurée (fenêtre des derniers messages).</li>
+        <li><code>ToolCallbackProvider</code> : tous les outils MCP découverts.</li>
+        <li><code>defaultSystem</code> : le system prompt. Les règles « ne devine jamais » et « n'invente jamais un identifiant » évitent les hallucinations : le modèle est obligé d'enchaîner les outils.</li>
+        <li><code>CONVERSATION_ID</code> : chaque canal a son propre historique (<code>RestApi</code>, <code>telegram-&lt;chatId&gt;</code>, <code>discord-&lt;channelId&gt;</code>).</li>
+      </ul>
+    </li>
+    <li>
+      <h3>L'endpoint REST</h3>
+      <script type="text/x-code" data-lang="java" data-file="controllers/EbankChatbotController.java">
+        @RestController
+        public class EbankChatbotController {
+
+            private EbankAiAgent ebankAiAgent;
+
+            EbankChatbotController(EbankAiAgent ebankAiAgent) {
+                this.ebankAiAgent = ebankAiAgent;
+            }
+
+            @GetMapping(value = "/chat", produces = MediaType.TEXT_PLAIN_VALUE)
+            public String chat(@RequestParam(name = "query", defaultValue = "Bonjour") Prompt query) {
+                return ebankAiAgent.chat(query, "RestApi");
+            }
+        }
+      </script>
+      <p>La réponse est du <strong>texte brut</strong> (souvent du Markdown). Côté Angular, on demande donc <code>responseType: 'text'</code>, et un pipe met le Markdown en forme.</p>
+      <script type="text/x-code" data-lang="bash">curl "http://localhost:8050/chat?query=Quels%20sont%20les%20comptes%20de%20Amine%20%3F"</script>
+    </li>
+  </ol>
+
+  <h2>Ce qui se passe lors d'une question</h2>
+  <ol class="flow">
+    <li><span>Spring AI envoie à Ollama : system prompt + historique + question + <strong>schéma JSON de chaque outil</strong>.</span></li>
+    <li><span>Le modèle répond par un <em>tool call</em> : <code>getAllCustomers()</code>.</span></li>
+    <li><span>Spring AI exécute l'appel MCP sur customer-service et renvoie le résultat JSON au modèle.</span></li>
+    <li><span>Le modèle repère Amine (id 2) et demande <code>findByCustomerId(customerId=2)</code>.</span></li>
+    <li><span>Spring AI exécute l'appel MCP sur ebank-service.</span></li>
+    <li><span>Le modèle n'a plus besoin d'outil : il rédige la réponse finale, renvoyée par <code>.content()</code>.</span></li>
+  </ol>
+
+  <h2>Bot Telegram</h2>
+  <ol class="steps">
+    <li>
+      <h3>Créer le bot</h3>
+      <p>Dans Telegram, ouvrez <strong>@BotFather</strong>, envoyez <code>/newbot</code>, choisissez un nom : vous obtenez un <strong>token</strong>.</p>
+    </li>
+    <li>
+      <h3>Le code</h3>
+      <script type="text/x-code" data-lang="java" data-file="telegram/TelegramBot.java (essentiel)">
+        @Component
+        @ConditionalOnExpression("!'${telegram.token:}'.isBlank()")
+        public class TelegramBot extends TelegramLongPollingBot {
+
+            @Value("${telegram.token}")
+            private String token;
+            private EbankAiAgent ebankAiAgent;
+
+            public TelegramBot(EbankAiAgent ebankAiAgent) {
+                this.ebankAiAgent = ebankAiAgent;
+            }
+
+            @PostConstruct
+            public void registerTelegramBot() {
+                try {
+                    TelegramBotsApi api = new TelegramBotsApi(DefaultBotSession.class);
+                    api.registerBot(this);
+                } catch (TelegramApiException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+
+            @Override
+            public void onUpdateReceived(Update update) {
+                // 1. lit le texte (ou la légende + les photos envoyées)
+                // 2. construit un UserMessage avec les éventuelles images (Media)
+                // 3. affiche "en train d'écrire…" puis appelle l'agent
+                String answer = ebankAiAgent.chat(new Prompt(userMessage), "telegram-" + chatId);
+                sendTextMessage(chatId, answer);
+            }
+
+            @Override public String getBotUsername() { return "bank-bot"; }
+            @Override public String getBotToken() { return token; }
+        }
+      </script>
+      <ul>
+        <li><strong>Long polling</strong> : le bot interroge Telegram en continu ; pas besoin d'URL publique.</li>
+        <li><strong>Images</strong> : les photos sont téléchargées depuis l'API Telegram et passées au modèle en <code>Media</code> (utile avec un modèle multimodal).</li>
+        <li><code>@ConditionalOnExpression</code> : le bean n'est créé que si un token est défini.</li>
+      </ul>
+    </li>
+  </ol>
+
+  <h2>Bot Discord</h2>
+  <ol class="steps">
+    <li>
+      <h3>Créer l'application</h3>
+      <p>Sur le <em>Discord Developer Portal</em> : <em>New Application → Bot</em>, copiez le token, activez l'intent <strong>Message Content</strong>, puis invitez le bot sur votre serveur (OAuth2 → URL Generator, scope <code>bot</code>).</p>
+    </li>
+    <li>
+      <h3>Le code</h3>
+      <script type="text/x-code" data-lang="java" data-file="discord/DiscordBot.java">
+        @DiscordController
+        @Profile("discord")
+        public class DiscordBot {
+
+            private EbankAiAgent ebankAiAgent;
+
+            public DiscordBot(EbankAiAgent ebankAiAgent) {
+                this.ebankAiAgent = ebankAiAgent;
+            }
+
+            @DiscordMapping
+            private void perform(MessageReceivedEvent event) {
+                if (event.getAuthor().isBot()) return;          // ignore ses propres messages
+                String query = event.getMessage().getContentRaw();
+                try {
+                    event.getChannel().sendTyping().queue();
+                    String response = ebankAiAgent.chat(new Prompt(query),
+                            "discord-" + event.getChannel().getId());
+                    sendLong(event.getChannel(), response);
+                } catch (Exception e) {
+                    event.getChannel().sendMessage("Sorry, an error occurred.").queue();
+                }
+            }
+
+            // Discord limite un message à 2000 caractères : on découpe par blocs de ~1900
+            private void sendLong(MessageChannel channel, String text) { /* ... */ }
+        }
+      </script>
+    </li>
+  </ol>
+
+  <h2>Rendre les bots optionnels</h2>
+  <p>Au départ, le bot refusait de démarrer sans tokens (<code>Could not resolve placeholder 'TELEGRAM_TOKEN'</code>). La configuration a été revue pour que l'API REST fonctionne seule :</p>
+  <script type="text/x-code" data-lang="ini" data-file="application.properties (bots)">
+    # Valeur par défaut vide : plus d'erreur si la variable n'existe pas
+    discord.token=${DISCORD_TOKEN:}
+    telegram.token=${TELEGRAM_TOKEN:}
+
+    # La librairie Discord se connecte toujours à Discord au démarrage :
+    # on désactive son auto-configuration par défaut
+    spring.autoconfigure.exclude=com.zgamelogic.discord.components.DiscordBot,com.zgamelogic.discord.components.DiscordListener,com.zgamelogic.discord.components.DiscordDispatcher,com.zgamelogic.discord.services.IronWood
+  </script>
+  <script type="text/x-code" data-lang="ini" data-file="application-discord.properties">
+    # Profil "discord" : réactive l'auto-configuration Discord
+    spring.autoconfigure.exclude=
+  </script>
+  <table>
+    <thead><tr><th>Canal</th><th>Activation</th></tr></thead>
+    <tbody>
+      <tr><td>REST <code>/chat</code></td><td>Toujours actif</td></tr>
+      <tr><td>Telegram</td><td>Définir <code>TELEGRAM_TOKEN</code></td></tr>
+      <tr><td>Discord</td><td>Définir <code>DISCORD_TOKEN</code> <strong>et</strong> activer le profil <code>discord</code></td></tr>
+    </tbody>
+  </table>
+  <div class="tabs">
+    <div class="tab" data-label="Windows (PowerShell)">
+      <script type="text/x-code" data-lang="bash">
+        $env:TELEGRAM_TOKEN="<token>"; $env:DISCORD_TOKEN="<token>"
+        .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=discord"
+      </script>
+    </div>
+    <div class="tab" data-label="Linux / macOS">
+      <script type="text/x-code" data-lang="bash">
+        export TELEGRAM_TOKEN=<token> DISCORD_TOKEN=<token>
+        ./mvnw spring-boot:run -Dspring-boot.run.profiles=discord
+      </script>
+    </div>
+  </div>
+  <div class="callout danger">
+    <i class="bi bi-key"></i>
+    <div><strong>Ne commitez jamais un token</strong><p>Les tokens passent par des variables d'environnement ou le fichier <code>.env</code> (ignoré par Git). Un token publié sur GitHub doit être régénéré immédiatement.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

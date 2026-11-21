@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Référence API & outils MCP · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Référence API & outils MCP</h1>
+  <p class="lead">Tous les endpoints REST avec le rôle requis, les formats d'erreur et les outils exposés à l'agent IA.</p>
+
+  <h2>Adresses de base</h2>
+  <table>
+    <thead><tr><th>Contexte</th><th>Préfixe</th></tr></thead>
+    <tbody>
+      <tr><td>Via la gateway (dev)</td><td><code>http://localhost:9999/{SERVICE}</code></td></tr>
+      <tr><td>Via nginx (Docker)</td><td><code>http://localhost:8080/api/{SERVICE}</code></td></tr>
+      <tr><td>Direct</td><td><code>:8082</code> customer, <code>:8083</code> ebank, <code>:8084</code> auth, <code>:8050</code> bot</td></tr>
+    </tbody>
+  </table>
+  <p><code>{SERVICE}</code> vaut <code>AUTH-SERVICE</code>, <code>CUSTOMER-SERVICE</code>, <code>EBANK-SERVICE</code> ou <code>EBANK-BOT</code>.</p>
+
+  <h2>Authentification</h2>
+  <p>Sauf <code>/auth/login</code>, chaque requête doit porter un token obtenu à la connexion :</p>
+  <script type="text/x-code" data-lang="bash">
+    curl -X POST http://localhost:9999/AUTH-SERVICE/auth/login \
+         -H "Content-Type: application/json" -d '{"username":"admin","password":"admin123"}'
+
+    curl http://localhost:9999/EBANK-SERVICE/operations -H "Authorization: Bearer <accessToken>"
+  </script>
+  <table>
+    <thead><tr><th>Légende</th><th>Signification</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge green">public</span></td><td>Sans token</td></tr>
+      <tr><td><span class="badge blue">connecté</span></td><td>N'importe quel token valide</td></tr>
+      <tr><td><span class="badge">ADMIN</span></td><td>Rôle administrateur</td></tr>
+      <tr><td><span class="badge orange">titulaire</span></td><td>ADMIN, ou le client propriétaire de la donnée</td></tr>
+      <tr><td><span class="badge orange">CLIENT</span></td><td>Utilisateur rattaché à un client (<code>customerId</code> dans le token)</td></tr>
+      <tr><td><span class="badge green">CLIENT titulaire</span></td><td>Uniquement le client propriétaire du compte (un administrateur reçoit 403)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>auth-service</h2>
+  <table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>POST</td><td><code>/auth/login</code></td><td><span class="badge green">public</span></td><td><code>{username, password}</code> → <code>{accessToken, tokenType, expiresIn, user}</code> ; 401 si incorrect</td></tr>
+      <tr><td>GET</td><td><code>/auth/me</code></td><td><span class="badge blue">connecté</span></td><td>Utilisateur du token</td></tr>
+      <tr><td>GET</td><td><code>/auth/users</code></td><td><span class="badge">ADMIN</span></td><td>Comptes de connexion</td></tr>
+      <tr><td>POST</td><td><code>/auth/users</code></td><td><span class="badge">ADMIN</span></td><td><code>{username, password, role, customerId, fullName}</code> → 201 ; 409 si l'identifiant existe</td></tr>
+    </tbody>
+  </table>
+  <script type="text/x-code" data-lang="json" data-file="Réponse de POST /auth/login">
+    {
+      "accessToken": "eyJhbGciOiJIUzI1NiJ9...",
+      "tokenType": "Bearer",
+      "expiresIn": 28800,
+      "user": { "id": 3, "username": "amine", "role": "CLIENT", "customerId": 2, "fullName": "Amine" }
+    }
+  </script>
+
+  <h2>customer-service</h2>
+  <table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>GET</td><td><code>/customers</code></td><td><span class="badge">ADMIN</span></td><td>Liste des clients</td></tr>
+      <tr><td>GET</td><td><code>/customers/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Un client (404 si inconnu)</td></tr>
+      <tr><td>POST</td><td><code>/customers</code></td><td><span class="badge">ADMIN</span></td><td><code>{name, email}</code> → 201 ; 400 si e-mail invalide</td></tr>
+    </tbody>
+  </table>
+
+  <h2>ebank-service</h2>
+  <h3>Comptes</h3>
+  <table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>GET</td><td><code>/accounts</code></td><td><span class="badge">ADMIN</span></td><td>Tous les comptes</td></tr>
+      <tr><td>GET</td><td><code>/accounts/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Un compte avec son client (Feign)</td></tr>
+      <tr><td>GET</td><td><code>/accounts/customer/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Comptes d'un client</td></tr>
+      <tr><td>GET</td><td><code>/me/accounts</code></td><td><span class="badge orange">CLIENT</span></td><td>Comptes du client connecté</td></tr>
+      <tr><td>POST</td><td><code>/accounts</code></td><td><span class="badge">ADMIN</span></td><td><code>{type, balance, customerId}</code> → 201 (id et date générés)</td></tr>
+    </tbody>
+  </table>
+  <h3>Opérations</h3>
+  <table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>POST</td><td><code>/accounts/{id}/credit</code></td><td><span class="badge green">CLIENT titulaire</span></td><td><code>{amount, description}</code> → 201</td></tr>
+      <tr><td>POST</td><td><code>/accounts/{id}/debit</code></td><td><span class="badge green">CLIENT titulaire</span></td><td><code>{amount, description}</code> → 201 ; 400 si solde insuffisant</td></tr>
+      <tr><td>POST</td><td><code>/accounts/transfer</code></td><td><span class="badge green">CLIENT titulaire</span></td><td><code>{fromAccountId, toAccountId, amount, description}</code> → 201, renvoie <code>[débit, crédit]</code> ; le compte <strong>source</strong> doit être au client, la destination peut être n’importe quel compte</td></tr>
+      <tr><td>GET</td><td><code>/accounts/{id}/operations</code></td><td><span class="badge orange">titulaire</span></td><td>Historique d'un compte (récent en premier)</td></tr>
+      <tr><td>GET</td><td><code>/operations</code></td><td><span class="badge">ADMIN</span></td><td>Toutes les opérations</td></tr>
+      <tr><td>GET</td><td><code>/me/operations</code></td><td><span class="badge orange">CLIENT</span></td><td>Opérations de tous les comptes du client connecté</td></tr>
+    </tbody>
+  </table>
+  <script type="text/x-code" data-lang="json" data-file="BankAccount (GET /accounts/{id})">
+    {
+      "id": "b680de6d-93c9-4287-84c7-faaf40e7c600",
+      "createdAt": "2026-11-21T13:44:32.227Z",
+      "balance": 1000.0,
+      "type": "CURRENT-ACCOUNT",
+      "customerId": 2,
+      "customer": { "id": 2, "name": "Amine", "email": "Amine@gmail.com" }
+    }
+  </script>
+  <script type="text/x-code" data-lang="json" data-file="AccountOperation (débit d'un virement)">
+    {
+      "id": 44,
+      "date": "2026-11-21T13:44:32.971Z",
+      "amount": 300.0,
+      "type": "DEBIT",
+      "description": "Virement vers •••• C3E9",
+      "accountId": "b680de6d-93c9-4287-84c7-faaf40e7c600",
+      "balanceAfter": 1000.0,
+      "relatedAccountId": "0ebf3d26-77d4-4ea1-9a2b-4b1e8f2ac3e9"
+    }
+  </script>
+
+  <h2>ebank-bot</h2>
+  <table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>GET</td><td><code>/chat?query=…</code></td><td><span class="badge">ADMIN</span></td><td>Réponse <code>text/plain</code> (souvent du Markdown) ; mémoire propre à chaque utilisateur</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Format des erreurs</h2>
+  <script type="text/x-code" data-lang="json">{ "status": 400, "message": "Solde insuffisant : 1000.00 MAD disponibles, 5000.00 MAD demandés" }</script>
+  <table>
+    <thead><tr><th>Code</th><th>Cas</th></tr></thead>
+    <tbody>
+      <tr><td>400</td><td>Validation (<code>@Positive</code>, <code>@Email</code>…), solde insuffisant, comptes identiques, JSON invalide</td></tr>
+      <tr><td>401</td><td>Token absent, mal signé ou expiré ; mauvais identifiants au login</td></tr>
+      <tr><td>403</td><td>Mauvais rôle (ex. un administrateur qui tente une opération), ou donnée appartenant à un autre client</td></tr>
+      <tr><td>404</td><td>Compte ou client introuvable</td></tr>
+      <tr><td>409</td><td>Identifiant de connexion déjà utilisé</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Outils MCP</h2>
+  <p>Exposés en Streamable HTTP sur <code>/mcp</code> (accès interne, sans token d'utilisateur), découverts automatiquement par l'agent.</p>
+  <table>
+    <thead><tr><th>Serveur</th><th>Outil</th><th>Description fournie au modèle</th><th>Paramètre</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="3"><code>customer</code><br />:8082/mcp</td><td><code>getAllCustomers</code></td><td>Get All customers</td><td>—</td></tr>
+      <tr><td><code>getCustomerById</code></td><td>Find customer by id</td><td><code>id</code></td></tr>
+      <tr><td><code>saveCustomer</code></td><td>Save new Customer</td><td><code>customer</code> : name, email</td></tr>
+      <tr><td rowspan="5"><code>account</code><br />:8083/mcp</td><td><code>getBankAccounts</code></td><td>get all Bank account</td><td>—</td></tr>
+      <tr><td><code>findByCustomerId</code></td><td>Liste les comptes bancaires d'un client à partir de son identifiant</td><td><code>customerId</code></td></tr>
+      <tr><td><code>getBankAccountById</code></td><td>Get a Bank account by id</td><td><code>bankAccountId</code></td></tr>
+      <tr><td><code>saveBankAccount</code></td><td>save Bank Account</td><td><code>bankAccount</code> : balance, type, customer id</td></tr>
+      <tr><td><code>getAccountOperations</code> <span class="badge">étape 10</span></td><td>Liste les opérations (crédits et débits) d'un compte bancaire…</td><td><code>accountId</code></td></tr>
+    </tbody>
+  </table>
+  <div class="callout warning">
+    <i class="bi bi-exclamation-triangle"></i>
+    <div><strong>Outils d'écriture</strong><p><code>saveCustomer</code> et <code>saveBankAccount</code> permettent à l'agent de <em>créer</em> des données. Les crédits et débits, eux, ne sont volontairement <strong>pas</strong> exposés à l'IA.</p></div>
+  </div>
+
+  <h2>Valeurs de référence</h2>
+  <table>
+    <thead><tr><th>Champ</th><th>Valeurs</th></tr></thead>
+    <tbody>
+      <tr><td><code>type</code> (compte)</td><td><code>CURRENT-ACCOUNT</code> (Courant), <code>SAVING-ACCOUNT</code> (Épargne)</td></tr>
+      <tr><td><code>type</code> (opération)</td><td><code>CREDIT</code>, <code>DEBIT</code></td></tr>
+      <tr><td><code>role</code></td><td><code>ADMIN</code>, <code>CLIENT</code></td></tr>
+      <tr><td>Comptes de démo</td><td><code>admin</code>/<code>admin123</code> · <code>mohammed</code>, <code>amine</code>, <code>yassine</code>/<code>1234</code> (clients 1, 2, 3)</td></tr>
+      <tr><td>Données de démo</td><td>4 comptes par client, 3 opérations par compte, 1 virement</td></tr>
+    </tbody>
+  </table>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 1 · Discovery Service · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Discovery Service (Eureka)</h1>
+  <p class="lead">Le premier service à construire : l'annuaire dans lequel tous les autres s'enregistrent et se retrouvent par leur nom.</p>
+
+  <h2>Pourquoi un annuaire ?</h2>
+  <p>Dans une architecture micro-services, les adresses changent : un service peut tourner en plusieurs exemplaires, redémarrer sur un autre port ou dans un autre conteneur. Coder <code>http://localhost:8082</code> en dur dans chaque appel ne tient pas. Eureka résout ce problème :</p>
+  <ul>
+    <li>chaque service <strong>s'enregistre</strong> au démarrage avec son nom et son adresse ;</li>
+    <li>il envoie un <strong>heartbeat</strong> régulier ; sans heartbeat, Eureka le retire du registre ;</li>
+    <li>les autres demandent « où est <code>CUSTOMER-SERVICE</code> ? » et obtiennent une instance vivante.</li>
+  </ul>
+
+  <h2>Création pas à pas</h2>
+  <ol class="steps">
+    <li>
+      <h3>Générer le projet</h3>
+      <p>Sur Spring Initializr : artifact <code>discovery-service</code>, dépendances <strong>Eureka Server</strong> et <strong>Spring Boot Actuator</strong>.</p>
+      <script type="text/x-code" data-lang="xml" data-file="discovery-service/pom.xml (dépendances)">
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-server</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+      </script>
+    </li>
+    <li>
+      <h3>Activer le serveur Eureka</h3>
+      <p>Une seule annotation transforme l'application en annuaire :</p>
+      <script type="text/x-code" data-lang="java" data-file="discovery-service/src/main/java/ma/enset/security/discoveryservice/DiscoveryServiceApplication.java">
+        package ma.enset.security.discoveryservice;
+
+        import org.springframework.boot.SpringApplication;
+        import org.springframework.boot.autoconfigure.SpringBootApplication;
+        import org.springframework.cloud.netflix.eureka.server.EnableEurekaServer;
+
+        @SpringBootApplication
+        @EnableEurekaServer
+        public class DiscoveryServiceApplication {
+            public static void main(String[] args) {
+                SpringApplication.run(DiscoveryServiceApplication.class, args);
+            }
+        }
+      </script>
+    </li>
+    <li>
+      <h3>Configurer</h3>
+      <script type="text/x-code" data-lang="ini" data-file="discovery-service/src/main/resources/application.properties">
+        spring.application.name=discovery-service
+        server.port=8761
+        eureka.client.register-with-eureka=false
+        eureka.client.fetch-registry=false
+      </script>
+      <table>
+        <thead><tr><th>Propriété</th><th>Explication</th></tr></thead>
+        <tbody>
+          <tr><td><code>server.port=8761</code></td><td>Port conventionnel d'Eureka ; c'est aussi la valeur par défaut que les clients utilisent.</td></tr>
+          <tr><td><code>register-with-eureka=false</code></td><td>Le serveur ne s'enregistre pas auprès de lui-même.</td></tr>
+          <tr><td><code>fetch-registry=false</code></td><td>Il n'a pas besoin de télécharger le registre : c'est lui qui le détient.</td></tr>
+        </tbody>
+      </table>
+    </li>
+    <li>
+      <h3>Lancer et vérifier</h3>
+      <script type="text/x-code" data-lang="bash">
+        cd discovery-service
+        ./mvnw spring-boot:run        # Windows : .\mvnw.cmd spring-boot:run
+      </script>
+      <p>Ouvrez <a href="http://localhost:8761">http://localhost:8761</a> : le tableau de bord affiche « No instances available ». La section <em>Instances currently registered</em> se remplira au fil des étapes suivantes.</p>
+    </li>
+  </ol>
+
+  <h2>Côté clients : rejoindre l'annuaire</h2>
+  <p>Chaque autre service ajoute <code>spring-cloud-starter-netflix-eureka-client</code>. Aucune annotation n'est nécessaire : la présence de la dépendance suffit pour s'enregistrer au démarrage. Les propriétés utiles :</p>
+  <script type="text/x-code" data-lang="ini" data-file="customer-service/src/main/resources/application.properties (extrait)">
+    spring.cloud.discovery.enabled=true
+    eureka.instance.prefer-ip-address=true
+    eureka.instance.ip-address=127.0.0.1
+    eureka.instance.instance-id=${spring.application.name}:${server.port}
+
+    # Adresse d'Eureka (surchargée par EUREKA_URL dans Docker)
+    eureka.client.service-url.defaultZone=${EUREKA_URL:http://localhost:8761/eureka/}
+  </script>
+  <table>
+    <thead><tr><th>Propriété</th><th>Explication</th></tr></thead>
+    <tbody>
+      <tr><td><code>prefer-ip-address</code> / <code>ip-address</code></td><td>S'enregistrer avec l'adresse <code>127.0.0.1</code> plutôt qu'avec le nom de la machine (qui peut être mal résolu sur un poste Windows en réseau).</td></tr>
+      <tr><td><code>instance-id</code></td><td>Identifiant lisible dans le tableau de bord, par exemple <code>customer-service:8082</code>.</td></tr>
+      <tr><td><code>defaultZone</code></td><td>URL d'Eureka. <code>${EUREKA_URL:…}</code> signifie « la variable d'environnement <code>EUREKA_URL</code> si elle existe, sinon localhost ».</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout warning">
+    <i class="bi bi-exclamation-triangle"></i>
+    <div><strong>Piège rencontré avec Docker</strong><p>La variable <code>EUREKA_CLIENT_SERVICEURL_DEFAULTZONE</code> semble naturelle, mais Spring la convertit en clé <code>defaultzone</code> (minuscules) alors qu'Eureka lit <code>defaultZone</code>. Les services contactaient alors <code>localhost:8761</code> dans leur propre conteneur. D'où la forme <code>${EUREKA_URL:…}</code>. Détails dans <a href="troubleshooting.html#gateway-404-dans-docker">Dépannage</a>.</p></div>
+  </div>
+
+  <h2>À retenir</h2>
+  <ul>
+    <li>Eureka est un service Spring Boot comme un autre, avec <code>@EnableEurekaServer</code>.</li>
+    <li>Les clients s'enregistrent automatiquement grâce à la dépendance <em>eureka-client</em>.</li>
+    <li>On démarre <strong>toujours Eureka en premier</strong>.</li>
+  </ul>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

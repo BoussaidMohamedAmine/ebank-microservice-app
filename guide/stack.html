@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Technologies & dépendances · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Technologies & dépendances</h1>
+  <p class="lead">Toutes les briques du projet, leurs versions, et le rôle précis de chaque dépendance Maven et npm.</p>
+
+  <h2>Versions de référence</h2>
+  <table>
+    <thead><tr><th>Brique</th><th>Version</th><th>Remarque</th></tr></thead>
+    <tbody>
+      <tr><td>Java</td><td><span class="badge">21</span></td><td>LTS, propriété <code>&lt;java.version&gt;</code> de chaque pom</td></tr>
+      <tr><td>Spring Boot</td><td><span class="badge">4.1.1</span></td><td>Parent <code>spring-boot-starter-parent</code></td></tr>
+      <tr><td>Spring Cloud</td><td><span class="badge">2025.1.3</span></td><td>BOM <code>spring-cloud-dependencies</code></td></tr>
+      <tr><td>Spring AI</td><td><span class="badge">2.0.1</span></td><td>BOM <code>spring-ai-bom</code></td></tr>
+      <tr><td>springdoc-openapi</td><td>3.1.1</td><td>Swagger UI</td></tr>
+      <tr><td>Angular</td><td><span class="badge">22.2</span></td><td>Composants standalone, signals</td></tr>
+      <tr><td>TypeScript</td><td>6.0</td><td>—</td></tr>
+      <tr><td>Bootstrap Icons</td><td>1.13</td><td>Seule librairie UI conservée (le CSS est maison)</td></tr>
+      <tr><td>PostgreSQL</td><td><span class="badge">17</span></td><td>Image <code>postgres:17-alpine</code> (étape 9)</td></tr>
+      <tr><td>Spring Security</td><td>7.1</td><td>Fournie par Spring Boot 4.1 (étape 11)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Créer un service avec Spring Initializr</h2>
+  <p>Chaque service a été généré sur <a href="https://start.spring.io">start.spring.io</a> (ou depuis IntelliJ : <em>New Project → Spring Boot</em>) :</p>
+  <ol class="steps">
+    <li><h4>Paramètres du projet</h4><p>Project : <strong>Maven</strong> · Language : <strong>Java</strong> · Spring Boot : <strong>4.1.x</strong> · Packaging : <strong>Jar</strong> · Java : <strong>21</strong>.</p></li>
+    <li><h4>Métadonnées</h4><p>Group : <code>ma.ebank.app</code> (ou <code>ma.enset.security</code>) · Artifact : le nom du service, par exemple <code>customer-service</code>.</p></li>
+    <li><h4>Dépendances</h4><p>Ajoutez celles listées dans les tableaux ci-dessous pour le service concerné, puis <em>Generate</em>.</p></li>
+  </ol>
+
+  <h2>Les BOM : gérer les versions en un seul endroit</h2>
+  <p>Un <strong>BOM</strong> (<em>Bill Of Materials</em>) fixe les versions compatibles d'un ensemble de librairies. On l'importe dans <code>&lt;dependencyManagement&gt;</code> ; les dépendances Spring Cloud et Spring AI s'écrivent ensuite <strong>sans version</strong>.</p>
+  <script type="text/x-code" data-lang="xml" data-file="customer-service/pom.xml (extrait)">
+    <properties>
+        <java.version>21</java.version>
+        <spring-cloud.version>2025.1.3</spring-cloud.version>
+        <spring-ai.version>2.0.1</spring-ai.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+  </script>
+
+  <h2>Dépendances par service</h2>
+
+  <h3>discovery-service</h3>
+  <table>
+    <thead><tr><th>Dépendance</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>spring-cloud-starter-netflix-eureka-server</code></td><td>Transforme l'application en serveur Eureka (annuaire + tableau de bord web).</td></tr>
+      <tr><td><code>spring-boot-starter-actuator</code></td><td>Endpoint <code>/actuator/health</code>, utilisé par les healthchecks Docker.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>customer-service</h3>
+  <table>
+    <thead><tr><th>Dépendance</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>spring-boot-starter-webmvc</code></td><td>API REST (<code>@RestController</code>) sur Tomcat.</td></tr>
+      <tr><td><code>spring-boot-starter-data-jpa</code></td><td>Entités JPA et repositories Spring Data (<code>JpaRepository</code>).</td></tr>
+      <tr><td><code>h2</code> <span class="badge orange">runtime</span></td><td>Base de données en mémoire.</td></tr>
+      <tr><td><code>spring-boot-h2console</code></td><td>Console web H2 (<code>/h2-console</code>). En Boot 4 elle est un module séparé.</td></tr>
+      <tr><td><code>lombok</code> <span class="badge orange">optional</span></td><td>Génère getters/setters/constructeurs/builder (<code>@Data</code>, <code>@Builder</code>…).</td></tr>
+      <tr><td><code>spring-cloud-starter-netflix-eureka-client</code></td><td>Enregistrement automatique dans Eureka.</td></tr>
+      <tr><td><code>spring-cloud-starter-config</code></td><td>Client Spring Cloud Config, désactivé ici (<code>spring.cloud.config.enabled=false</code>) mais prêt pour une config centralisée.</td></tr>
+      <tr><td><code>spring-ai-starter-mcp-server-webmvc</code></td><td>Serveur MCP : expose les méthodes <code>@McpTool</code> sur <code>/mcp</code>.</td></tr>
+      <tr><td><code>springdoc-openapi-starter-webmvc-ui</code></td><td>Documentation OpenAPI + Swagger UI.</td></tr>
+      <tr><td><code>spring-boot-starter-actuator</code></td><td>Santé et métriques.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>ebank-service</h3>
+  <p>Les mêmes dépendances que <code>customer-service</code>, plus :</p>
+  <table>
+    <thead><tr><th>Dépendance</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>spring-cloud-starter-openfeign</code></td><td>Client HTTP déclaratif : une interface Java suffit pour appeler <code>customer-service</code>.</td></tr>
+      <tr><td><code>spring-cloud-starter-circuitbreaker-resilience4j</code></td><td>Circuit breaker : méthode de repli (<em>fallback</em>) quand le service distant ne répond pas.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>gateway-service</h3>
+  <table>
+    <thead><tr><th>Dépendance</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>spring-cloud-starter-gateway-server-webflux</code></td><td>Passerelle réactive (Netty). <strong>Ne pas</strong> ajouter <code>starter-web</code> : WebFlux et MVC sont incompatibles ici.</td></tr>
+      <tr><td><code>spring-cloud-starter-netflix-eureka-client</code></td><td>Lit le registre Eureka pour générer les routes.</td></tr>
+      <tr><td><code>spring-boot-starter-actuator</code></td><td>Santé.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>ebank-bot</h3>
+  <table>
+    <thead><tr><th>Dépendance</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>spring-ai-starter-model-ollama</code></td><td>Connecteur vers un modèle Ollama local (profil actif par défaut).</td></tr>
+      <tr><td><code>spring-ai-starter-model-openai</code></td><td>Connecteur OpenAI-compatible (Groq, OpenAI…), choisi via <code>spring.ai.model.chat</code>.</td></tr>
+      <tr><td><code>spring-ai-starter-mcp-client</code></td><td>Client MCP : se connecte aux serveurs MCP et fournit leurs outils au <code>ChatClient</code>.</td></tr>
+      <tr><td><code>spring-boot-starter-webmvc</code></td><td>Endpoint REST <code>/chat</code>.</td></tr>
+      <tr><td><code>telegrambots-spring-boot-starter</code> 6.9.7.1</td><td>Bot Telegram en <em>long polling</em>.</td></tr>
+      <tr><td><code>spring-boot-starter-discord</code> 5.0.4</td><td>Bot Discord basé sur JDA, avec annotations <code>@DiscordController</code>.</td></tr>
+      <tr><td><code>spring-cloud-starter-netflix-eureka-client</code></td><td>Le bot est joignable via la gateway (<code>/EBANK-BOT/chat</code>).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>auth-service <span class="badge">étape 11</span></h3>
+  <table>
+    <thead><tr><th>Dépendance</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>spring-boot-starter-security-oauth2-resource-server</code></td><td>Spring Security + Nimbus JOSE : <strong>signer</strong> les tokens (<code>JwtEncoder</code>) et les <strong>vérifier</strong> (<code>JwtDecoder</code>), hachage BCrypt.</td></tr>
+      <tr><td><code>spring-boot-starter-webmvc</code>, <code>data-jpa</code>, <code>validation</code></td><td>API <code>/auth/login</code>, <code>/auth/users</code> ; table <code>app_users</code> ; validation des formulaires.</td></tr>
+      <tr><td><code>postgresql</code> + <code>h2</code> <span class="badge orange">runtime</span></td><td>PostgreSQL dans Docker, H2 en local.</td></tr>
+      <tr><td><code>spring-cloud-starter-netflix-eureka-client</code>, <code>actuator</code>, <code>lombok</code></td><td>Comme les autres services.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Ajouts dans les services existants <span class="badge">étapes 9 à 11</span></h3>
+  <table>
+    <thead><tr><th>Dépendance</th><th>Services</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>org.postgresql:postgresql</code> <span class="badge orange">runtime</span></td><td>customer, ebank, auth</td><td>Driver JDBC PostgreSQL (<a href="09-postgresql.html">étape 9</a>).</td></tr>
+      <tr><td><code>spring-boot-starter-validation</code></td><td>customer, ebank, auth</td><td><code>@Valid</code>, <code>@NotBlank</code>, <code>@Positive</code>, <code>@Email</code> (<a href="10-operations.html">étape 10</a>).</td></tr>
+      <tr><td><code>spring-boot-starter-security-oauth2-resource-server</code></td><td>customer, ebank, bot</td><td>Vérification des tokens JWT et règles d'accès par rôle (<a href="11-security-backend.html">étape 11</a>).</td></tr>
+    </tbody>
+  </table>
+  <div class="callout warning">
+    <i class="bi bi-exclamation-triangle"></i>
+    <div><strong>Noms des starters en Spring Boot 4</strong><p>Spring Boot 4 a renommé plusieurs starters : <code>spring-boot-starter-webmvc</code> (au lieu de <code>-web</code>), <code>spring-boot-starter-security-oauth2-resource-server</code> (au lieu de <code>-oauth2-resource-server</code>). Les anciens noms existent encore mais les nouveaux sont recommandés.</p></div>
+  </div>
+
+  <h3>Lombok et le processeur d'annotations</h3>
+  <p>Avec les versions récentes du compilateur Maven, Lombok doit être déclaré explicitement comme <em>annotation processor</em>, sinon les getters générés « n'existent pas » à la compilation :</p>
+  <script type="text/x-code" data-lang="xml" data-file="pom.xml (extrait)">
+    <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+            <annotationProcessorPaths>
+                <path>
+                    <groupId>org.projectlombok</groupId>
+                    <artifactId>lombok</artifactId>
+                </path>
+            </annotationProcessorPaths>
+        </configuration>
+    </plugin>
+  </script>
+
+  <h2>Dépendances du front</h2>
+  <script type="text/x-code" data-lang="json" data-file="angular-front/package.json (extrait)">
+    {
+      "dependencies": {
+        "@angular/common": "^22.2.0",
+        "@angular/core": "^22.2.0",
+        "@angular/forms": "^22.2.0",
+        "@angular/platform-browser": "^22.2.0",
+        "@angular/router": "^22.2.0",
+        "bootstrap-icons": "^1.13.2",
+        "rxjs": "~7.8.0",
+        "tslib": "^2.3.0"
+      },
+      "devDependencies": {
+        "@angular/build": "^22.2.4",
+        "@angular/cli": "^22.2.4",
+        "@angular/compiler-cli": "^22.2.0",
+        "typescript": "~6.0.2",
+        "vitest": "^5.0.0",
+        "jsdom": "^30.0.0",
+        "prettier": "^3.8.1"
+      }
+    }
+  </script>
+  <table>
+    <thead><tr><th>Paquet</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>@angular/core</code>, <code>common</code>, <code>platform-browser</code></td><td>Le framework : composants, signals, pipes (<code>date</code>, <code>number</code>), <code>HttpClient</code>.</td></tr>
+      <tr><td><code>@angular/router</code></td><td>Navigation entre pages, paramètres d'URL liés aux inputs.</td></tr>
+      <tr><td><code>@angular/forms</code></td><td><code>ngModel</code> pour la zone de saisie du chat.</td></tr>
+      <tr><td><code>rxjs</code></td><td>Flux asynchrones : <code>forkJoin</code>, <code>switchMap</code>, <code>catchError</code>…</td></tr>
+      <tr><td><code>bootstrap-icons</code></td><td>Icônes (classe <code>bi bi-…</code>).</td></tr>
+      <tr><td><code>@angular/build</code></td><td>Builder esbuild/Vite (<code>ng build</code>, <code>ng serve</code>).</td></tr>
+      <tr><td><code>vitest</code> + <code>jsdom</code></td><td>Tests unitaires (<code>ng test</code>).</td></tr>
+    </tbody>
+  </table>
+  <div class="callout">
+    <i class="bi bi-info-circle"></i>
+    <div><strong>Et Bootstrap ?</strong><p>Le paquet <code>bootstrap</code> est encore listé dans <code>package.json</code> mais n'est plus importé : l'interface utilise un design system CSS maison (voir <a href="06-angular-setup.html#design-system">étape 6</a>). Le bundle initial est passé de 723 kB à 465 kB.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

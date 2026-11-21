@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 12 · Connexion, rôles & écrans · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Connexion, rôles & écrans (front)</h1>
+  <p class="lead">Brancher Angular sur l'authentification : page de connexion, token envoyé automatiquement, routes protégées par rôle, puis les nouveaux écrans d'administration et l'espace client.</p>
+
+  <h2>Ce que l'on construit</h2>
+  <table>
+    <thead><tr><th>Route</th><th>Accès</th><th>Écran</th></tr></thead>
+    <tbody>
+      <tr><td><code>/login</code></td><td>Visiteur</td><td>Connexion, avec comptes de démo pré-remplissables</td></tr>
+      <tr><td><code>/accounts</code></td><td>ADMIN</td><td>Tableau de bord : indicateurs, comptes, dernières opérations</td></tr>
+      <tr><td><code>/customers</code></td><td>ADMIN</td><td>Clients + formulaire « Nouveau client » + ouverture de compte</td></tr>
+      <tr><td><code>/operations</code></td><td>ADMIN</td><td>Toutes les opérations, filtres et recherche</td></tr>
+      <tr><td><code>/chat</code></td><td>ADMIN</td><td>Assistant IA</td></tr>
+      <tr><td><code>/me</code></td><td>CLIENT</td><td>Espace client : solde, comptes, opérations ; accès au formulaire d’opération de chaque compte</td></tr>
+      <tr><td><code>/accounts/:id</code></td><td>Les deux</td><td>Détail + historique ; formulaire crédit / débit / virement pour le client titulaire (consultation pour l’admin)</td></tr>
+    </tbody>
+  </table>
+  <pre class="tree"><b>angular-front/src/app/</b>
+├── <b>services/</b>auth.service.ts, auth.interceptor.ts, auth.guards.ts, operation.service.ts  <em># nouveau</em>
+├── <b>shared/</b>operation-list.ts/.html/.css                               <em># nouveau</em>
+├── <b>login/</b>                                                           <em># nouveau</em>
+├── <b>operations/</b>                                                      <em># nouveau</em>
+├── <b>my-space/</b>                                                        <em># nouveau</em>
+├── account-details/  customers/  accounts/                         <em># enrichis</em>
+└── app.ts / app.html / app.routes.ts / app.config.ts               <em># mis à jour</em></pre>
+
+  <h2>Partie 1 — La mécanique d'authentification</h2>
+  <ol class="steps">
+    <li>
+      <h3>Les modèles</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="model/account.model.ts (ajouts)">
+        export type OperationType = 'CREDIT' | 'DEBIT';
+
+        export interface Operation {
+          id: number;
+          date: string;
+          amount: number;
+          type: OperationType;
+          description?: string;
+          accountId: string;
+          balanceAfter?: number;
+          relatedAccountId?: string;   // pour un virement : l'autre compte
+        }
+
+        export type Role = 'ADMIN' | 'CLIENT';
+
+        export interface AuthUser {
+          id: number;
+          username: string;
+          role: Role;
+          customerId?: number | null;
+          fullName?: string;
+        }
+
+        export interface LoginResponse {
+          accessToken: string;
+          tokenType: string;
+          expiresIn: number;
+          user: AuthUser;
+        }
+      </script>
+    </li>
+    <li>
+      <h3>AuthService : l'utilisateur connecté</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="services/auth.service.ts (essentiel)">
+        const TOKEN_KEY = 'ebank.token';
+        const USER_KEY = 'ebank.user';
+
+        @Injectable({ providedIn: 'root' })
+        export class AuthService {
+          private http = inject(HttpClient);
+          private router = inject(Router);
+
+          private readonly _token = signal<string | null>(storageGet(TOKEN_KEY));
+          private readonly _user = signal<AuthUser | null>(parseJson(storageGet(USER_KEY)));
+
+          readonly token = this._token.asReadonly();
+          readonly user = this._user.asReadonly();
+          readonly isLoggedIn = computed(() => !!this._token() && !!this._user());
+          readonly isAdmin = computed(() => this._user()?.role === 'ADMIN');
+          readonly isClient = computed(() => this._user()?.role === 'CLIENT');
+          readonly displayName = computed(() => this._user()?.fullName || this._user()?.username || '');
+
+          constructor() {
+            // Token expiré au rechargement de la page : on repart déconnecté
+            const token = this._token();
+            if (token && isExpired(token)) this.clear();
+          }
+
+          login(username: string, password: string): Observable<AuthUser> {
+            return this.http.post<LoginResponse>(`${AUTH_SERVICE_URL}/auth/login`, { username, password }).pipe(
+              tap((res) => {
+                storageSet(TOKEN_KEY, res.accessToken);
+                storageSet(USER_KEY, JSON.stringify(res.user));
+                this._token.set(res.accessToken);
+                this._user.set(res.user);
+              }),
+              map((res) => res.user),
+            );
+          }
+
+          /** JWT sans état : se déconnecter = oublier le token côté navigateur. */
+          logout(expired = false) {
+            this.clear();
+            this.router.navigate(['/login'], { queryParams: expired ? { expired: 1 } : {} });
+          }
+
+          homeUrl(): string {
+            return this.isAdmin() ? '/accounts' : '/me';
+          }
+        }
+
+        /** Lit la date d'expiration ("exp") dans la partie centrale du JWT. */
+        function isExpired(token: string): boolean {
+          try {
+            const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+            return typeof payload.exp === 'number' && payload.exp * 1000 < Date.now();
+          } catch {
+            return true;
+          }
+        }
+      </script>
+      <ul>
+        <li><strong>Signals</strong> : <code>isAdmin</code>, <code>displayName</code>… sont des <code>computed</code>. Quand l'utilisateur se connecte ou se déconnecte, le menu, le nom affiché et les écrans se mettent à jour tout seuls.</li>
+        <li><strong>localStorage</strong> : le token survit au rechargement de la page. Les accès sont enveloppés dans des <code>try/catch</code> (<code>storageGet</code>…), car le stockage peut être bloqué en navigation privée.</li>
+        <li><strong>Décoder</strong> un JWT côté front (Base64) permet de lire <code>exp</code> ; le front ne peut pas vérifier la signature — c'est le rôle du serveur.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>L'intercepteur : le token sur chaque requête</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="services/auth.interceptor.ts">
+        export const authInterceptor: HttpInterceptorFn = (req, next) => {
+          const auth = inject(AuthService);
+          const token = auth.token();
+          const isLogin = req.url.endsWith('/auth/login');
+
+          const request = token && !isLogin
+            ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } })
+            : req;
+
+          return next(request).pipe(
+            catchError((err: unknown) => {
+              // Token refusé (expiré ou invalide) : retour à la page de connexion
+              if (err instanceof HttpErrorResponse && err.status === 401 && !isLogin && token) {
+                auth.logout(true);
+              }
+              return throwError(() => err);
+            }),
+          );
+        };
+      </script>
+      <script type="text/x-code" data-lang="typescript" data-file="app.config.ts">
+        provideHttpClient(withFetch(), withInterceptors([authInterceptor])),
+      </script>
+      <p>Un <strong>intercepteur</strong> voit passer toutes les requêtes de <code>HttpClient</code>. Les services (<code>AccountService</code>, <code>OperationService</code>…) n'ont donc <strong>rien à changer</strong> : ils ignorent l'existence du token. Les requêtes étant immuables, on les <code>clone</code> pour ajouter l'en-tête.</p>
+    </li>
+    <li>
+      <h3>Les guards : protéger les routes</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="services/auth.guards.ts">
+        /** Utilisateur connecté (n'importe quel rôle). */
+        export const authGuard: CanActivateFn = (_route, state) => {
+          const auth = inject(AuthService);
+          const router = inject(Router);
+          return auth.isLoggedIn() ? true : router.createUrlTree(['/login'], { queryParams: { redirect: state.url } });
+        };
+
+        /** Rôle précis ; sinon renvoi vers sa propre page d'accueil. */
+        export function roleGuard(role: Role): CanActivateFn {
+          return (_route, state) => {
+            const auth = inject(AuthService);
+            const router = inject(Router);
+            if (!auth.isLoggedIn()) return router.createUrlTree(['/login'], { queryParams: { redirect: state.url } });
+            return auth.user()?.role === role ? true : router.parseUrl(auth.homeUrl());
+          };
+        }
+
+        /** /login : inutile si l'on est déjà connecté. */
+        export const guestGuard: CanActivateFn = () => {
+          const auth = inject(AuthService);
+          return auth.isLoggedIn() ? inject(Router).parseUrl(auth.homeUrl()) : true;
+        };
+
+        /** "/" : accueil du rôle, ou connexion. */
+        export const homeRedirect: CanActivateFn = () => {
+          const auth = inject(AuthService);
+          return inject(Router).parseUrl(auth.isLoggedIn() ? auth.homeUrl() : '/login');
+        };
+      </script>
+      <p>Un guard renvoie <code>true</code> (navigation autorisée) ou une <code>UrlTree</code> (redirection). <code>?redirect=</code> permet, après connexion, de revenir à la page demandée.</p>
+    </li>
+    <li>
+      <h3>Les routes, protégées et chargées à la demande</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="app.routes.ts (extrait)">
+        export const routes: Routes = [
+          {
+            path: 'login',
+            loadComponent: () => import('./login/login').then((m) => m.Login),
+            canActivate: [guestGuard],
+          },
+          {
+            path: 'operations',
+            loadComponent: () => import('./operations/operations').then((m) => m.Operations),
+            canActivate: [roleGuard('ADMIN')],
+          },
+          {
+            path: 'me',
+            loadComponent: () => import('./my-space/my-space').then((m) => m.MySpace),
+            canActivate: [roleGuard('CLIENT')],
+          },
+          {
+            path: 'accounts/:id',
+            loadComponent: () => import('./account-details/account-details').then((m) => m.AccountDetails),
+            canActivate: [authGuard],   // les deux rôles ; le back-end vérifie la propriété
+          },
+          { path: '', pathMatch: 'full', canActivate: [homeRedirect], children: [] },
+          { path: '**', redirectTo: '' },
+          // ... accounts, customers, chat : roleGuard('ADMIN')
+        ];
+      </script>
+      <p><code>loadComponent</code> crée un fichier JavaScript séparé par page, téléchargé seulement à la première visite. Résultat : le chargement initial passe de 527 kB à 396 kB, et un client ne télécharge jamais le code des écrans d'administration.</p>
+      <div class="callout danger">
+        <i class="bi bi-shield-exclamation"></i>
+        <div><strong>Les guards ne sont pas une sécurité</strong><p>Ils évitent d'afficher un écran inutile, mais le code JavaScript est entre les mains de l'utilisateur. La vraie protection est côté serveur (<a href="11-security-backend.html">étape 11</a>) : même en contournant un guard, un client recevrait 403.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Un layout qui dépend du rôle</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="app.ts">
+        export class App {
+          protected readonly auth = inject(AuthService);
+
+          /** Menu selon le rôle de l'utilisateur connecté. */
+          protected readonly nav = computed<NavItem[]>(() =>
+            this.auth.isAdmin()
+              ? [
+                  { path: '/accounts', label: 'Comptes', icon: 'bi-wallet2' },
+                  { path: '/customers', label: 'Clients', icon: 'bi-people' },
+                  { path: '/operations', label: 'Opérations', icon: 'bi-arrow-left-right' },
+                  { path: '/chat', label: 'Assistant IA', icon: 'bi-stars' },
+                ]
+              : [{ path: '/me', label: 'Mon espace', icon: 'bi-house' }],
+          );
+        }
+      </script>
+      <script type="text/x-code" data-lang="html" data-file="app.html (structure)">
+        @if (auth.isLoggedIn()) {
+          <div class="shell">
+            <aside class="sidebar">
+              ...
+              @for (item of nav(); track item.path) {
+                <a class="nav-item" [routerLink]="item.path" routerLinkActive="active">
+                  <i class="bi" [class]="item.icon"></i><span>{{ item.label }}</span>
+                </a>
+              }
+              <div class="user">
+                <span class="user-avatar">{{ initials() }}</span>
+                <span class="user-name">{{ auth.displayName() }}</span>
+                <button class="logout" (click)="auth.logout()" title="Se déconnecter">
+                  <i class="bi bi-box-arrow-right"></i>
+                </button>
+              </div>
+            </aside>
+            <main class="main"><router-outlet /></main>
+          </div>
+        } @else {
+          <router-outlet />   <!-- page de connexion en plein écran -->
+        }
+      </script>
+    </li>
+    <li>
+      <h3>La page de connexion</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="login/login.ts (essentiel)">
+        submit() {
+          if (!this.username.trim() || !this.password || this.loading()) return;
+          this.loading.set(true);
+          this.error.set('');
+          this.auth.login(this.username.trim(), this.password).subscribe({
+            next: () => {
+              const redirect = this.route.snapshot.queryParamMap.get('redirect');
+              this.router.navigateByUrl(redirect && redirect !== '/login' ? redirect : this.auth.homeUrl());
+            },
+            error: (err) => {
+              this.error.set(errorMessage(err));   // "Identifiant ou mot de passe incorrect"
+              this.loading.set(false);
+            },
+          });
+        }
+      </script>
+      <p>L'écran se compose d'un panneau de marque en dégradé violet et d'un formulaire : afficher/masquer le mot de passe, message « session expirée » (paramètre <code>?expired=1</code> ajouté par l'intercepteur), et deux boutons qui pré-remplissent les comptes de démonstration.</p>
+    </li>
+  </ol>
+
+  <h2>Partie 2 — Les nouveaux écrans</h2>
+  <ol class="steps">
+    <li>
+      <h3>Le service des opérations</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="services/operation.service.ts">
+        @Injectable({ providedIn: 'root' })
+        export class OperationService {
+          private http = inject(HttpClient);
+
+          credit(accountId: string, amount: number, description?: string) {
+            return this.http.post<Operation>(`${EBANK_SERVICE_URL}/accounts/${accountId}/credit`, { amount, description });
+          }
+          debit(accountId: string, amount: number, description?: string) {
+            return this.http.post<Operation>(`${EBANK_SERVICE_URL}/accounts/${accountId}/debit`, { amount, description });
+          }
+          transfer(fromAccountId: string, toAccountId: string, amount: number, description?: string) {
+            return this.http.post<Operation[]>(`${EBANK_SERVICE_URL}/accounts/transfer`,
+              { fromAccountId, toAccountId, amount, description });
+          }
+          getAccountOperations(accountId: string) { return this.http.get<Operation[]>(`${EBANK_SERVICE_URL}/accounts/${accountId}/operations`); }
+          getAllOperations()                      { return this.http.get<Operation[]>(`${EBANK_SERVICE_URL}/operations`); }
+          getMyOperations()                       { return this.http.get<Operation[]>(`${EBANK_SERVICE_URL}/me/operations`); }
+        }
+      </script>
+    </li>
+    <li>
+      <h3>Un composant réutilisable : la liste d'opérations</h3>
+      <p>Le même historique apparaît dans quatre écrans (détail d'un compte, Opérations, espace client, tableau de bord). On l'écrit une fois, avec des <em>inputs</em> pour l'adapter :</p>
+      <script type="text/x-code" data-lang="typescript" data-file="shared/operation-list.ts (essentiel)">
+        @Component({ selector: 'app-operation-list', /* ... */ })
+        export class OperationList {
+          operations = input<Operation[]>([]);
+          showAccount = input(false);                              // afficher le compte concerné
+          accounts = input<Map<string, AccountInfo>>(new Map());   // id -> {label, owner}
+          showBalance = input(true);                               // solde après l'opération
+          limit = input(0);                                        // 0 = tout afficher
+          emptyText = input('Aucune opération pour le moment.');
+
+          /** Regroupe les opérations par jour ("Aujourd'hui", "Hier", "lundi 17 novembre 2026") */
+          groups = computed<DayGroup[]>(() => {
+            const list = this.limit() > 0 ? this.operations().slice(0, this.limit()) : this.operations();
+            const map = new Map<string, DayGroup>();
+            for (const op of list) {
+              const d = new Date(op.date);
+              const key = d.toDateString();
+              if (!map.has(key)) map.set(key, { key, date: d, items: [] });
+              map.get(key)!.items.push(op);
+            }
+            return [...map.values()];
+          });
+        }
+      </script>
+      <script type="text/x-code" data-lang="html" data-file="Utilisation dans la page Opérations">
+        <app-operation-list
+          [operations]="filtered()"
+          [showAccount]="true"
+          [accounts]="accountInfo()"
+          emptyText="Aucune opération ne correspond à ces critères." />
+      </script>
+      <p>Chaque ligne affiche une icône (flèche verte pour un crédit, rouge pour un débit, double flèche violette pour un virement), le libellé, l'heure, le compte, le montant signé (<code>+1 000,00</code> / <code>−200,00</code>) et le solde après opération.</p>
+    </li>
+    <li>
+      <h3>Détail d'un compte : le formulaire d'opération (client titulaire)</h3>
+      <p>Le formulaire n'apparaît que pour le <strong>client propriétaire</strong> du compte. L'administrateur voit la même page en consultation, avec un bandeau « Consultation uniquement ».</p>
+      <script type="text/x-code" data-lang="typescript" data-file="account-details/account-details.ts (qui peut agir ?)">
+        /** Seul le client propriétaire du compte peut faire une opération ; l'administrateur consulte. */
+        isOwner = computed(() => {
+          const user = this.auth.user();
+          const acc = this.state().data;
+          return !!user && user.role === 'CLIENT' && acc?.customerId != null && user.customerId === acc.customerId;
+        });
+
+        /** Destinations proposées pour un virement : les autres comptes du client */
+        targets = computed(() =>
+          this.siblings().map((a) => ({
+            id: a.id!,
+            label: `${accountLabel(a.type)} ${maskId(a.id)} — ${money.format(a.balance ?? 0)} MAD`,
+          })),
+        );
+
+        /** Destination : un de ses comptes, ou l'identifiant saisi pour un autre bénéficiaire */
+        private destination(): string {
+          return this.targetId === 'OTHER' ? this.externalId.trim() : this.targetId;
+        }
+      </script>
+      <script type="text/x-code" data-lang="html" data-file="account-details/account-details.html (extrait)">
+        @if (auth.isAdmin()) {
+          <div class="alert alert-info">
+            <i class="bi bi-eye"></i> Consultation uniquement : les opérations sont effectuées par le client titulaire.
+          </div>
+        }
+
+        @if (isOwner()) {
+          <form class="op-form" (ngSubmit)="submit()">
+            <!-- onglets Crédit / Débit / Virement, montant, libellé -->
+            @if (mode() === 'TRANSFER') {
+              <select name="target" class="input" [(ngModel)]="targetId">
+                <optgroup label="Mes autres comptes">
+                  @for (t of targets(); track t.id) { <option [value]="t.id">{{ t.label }}</option> }
+                </optgroup>
+                <option value="OTHER">Autre bénéficiaire (saisir l'identifiant du compte)…</option>
+              </select>
+              @if (targetId === 'OTHER') {
+                <input name="external" class="input" [(ngModel)]="externalId" placeholder="ex. 0ebf3d26-77d4-…" />
+              }
+            }
+          </form>
+        }
+      </script>
+      <script type="text/x-code" data-lang="typescript" data-file="account-details/account-details.ts (submit)">
+        submit() {
+          const amount = Number(this.amount);
+          const balance = this.state().data?.balance ?? 0;
+
+          // Validation immédiate côté front (le serveur revérifie de toute façon)
+          if (!amount || amount <= 0) return this.formError.set('Saisissez un montant positif.');
+          if (this.mode() !== 'CREDIT' && amount > balance) {
+            return this.formError.set(`Solde insuffisant : ${money.format(balance)} MAD disponibles.`);
+          }
+          if (this.mode() === 'TRANSFER') {
+            if (!this.destination()) return this.formError.set('Choisissez ou saisissez le compte destinataire.');
+            if (this.destination() === this.accountId) return this.formError.set('Le compte destinataire doit être différent.');
+          }
+
+          const request = this.mode() === 'CREDIT' ? this.operationService.credit(this.accountId, amount, description)
+                        : this.mode() === 'DEBIT'  ? this.operationService.debit(this.accountId, amount, description)
+                        : this.operationService.transfer(this.accountId, this.destination(), amount, description);
+
+          this.submitting.set(true);
+          request.subscribe({
+            next: () => {
+              this.formSuccess.set(done);   // "Crédit de 1 000,00 MAD effectué."
+              this.load();                  // recharge solde + historique
+            },
+            error: (err) => this.formError.set(errorMessage(err)),   // message du serveur (403, 404, 400…)
+          });
+        }
+      </script>
+      <ul>
+        <li>Trois onglets colorés : <strong>Crédit</strong> (vert), <strong>Débit</strong> (rouge), <strong>Virement</strong> (violet).</li>
+        <li>Virement : le client choisit un de ses autres comptes, ou « Autre bénéficiaire » pour saisir l'identifiant du compte d'un autre client (visible dans le détail du compte de ce dernier, bouton « Copier »). Le front n'a pas accès à la liste de tous les comptes : c'est réservé à l'administrateur.</li>
+        <li>Validation <strong>double</strong> : le front signale immédiatement un montant trop élevé (confort), le serveur reste la référence (sécurité : 403 si le compte n'est pas le sien, 404 si le destinataire n'existe pas).</li>
+        <li>Dans l'espace client, chaque carte de compte affiche « Opérations » pour guider vers ce formulaire.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>Clients : le formulaire « Nouveau client »</h3>
+      <p>Créer un client touche <strong>deux</strong> services : la fiche dans <code>customer-service</code>, puis les identifiants dans <code>auth-service</code> (qui a besoin de l'id de la fiche).</p>
+      <script type="text/x-code" data-lang="typescript" data-file="customers/customers.ts (createCustomer)">
+        createCustomer() {
+          const f = this.form;
+          this.creating.set(true);
+          // 1. La fiche client
+          this.customerService.saveCustomer({ name: f.name.trim(), email: f.email.trim() }).subscribe({
+            next: (customer) => {
+              if (!f.createAccess) return this.afterCreate(customer, `Client « ${customer.name} » créé.`);
+              // 2. Les identifiants, rattachés à la fiche par customerId
+              this.auth.createUser({ username: f.username.trim(), password: f.password,
+                                     role: 'CLIENT', customerId: customer.id, fullName: customer.name })
+                .subscribe({
+                  next: (user) => this.afterCreate(customer, `Client créé · identifiant : ${user.username}`),
+                  error: (err) => {
+                    // La fiche existe déjà : on la garde et on explique ce qui manque
+                    this.afterCreate(customer, '');
+                    this.createError.set(`Client créé, mais l'accès n'a pas pu être créé : ${errorMessage(err)}`);
+                    this.showCreate.set(true);
+                  },
+                });
+            },
+            error: (err) => { this.creating.set(false); this.createError.set(errorMessage(err)); },
+          });
+        }
+      </script>
+      <ul>
+        <li>L'identifiant est <strong>proposé automatiquement</strong> à partir du nom (« Sara Benali » → <code>sara.benali</code>) tant que l'admin ne le modifie pas.</li>
+        <li>Si la seconde étape échoue (identifiant déjà pris : 409), la fiche n'est pas perdue et l'erreur est expliquée.</li>
+        <li>Le formulaire s'ouvre dans une <strong>fenêtre modale</strong> (classes <code>.modal-backdrop</code>, <code>.modal</code> du design system).</li>
+        <li>Dans le panneau d'un client, <strong>« Ouvrir un compte »</strong> crée un compte (type + solde initial) via <code>POST /accounts</code>.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>La page Opérations (admin)</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="operations/operations.ts (extrait)">
+        load() {
+          forkJoin({
+            operations: this.operationService.getAllOperations(),
+            accounts: this.accountService.getAccounts().pipe(catchError(() => of([] as Account[]))),
+            customers: this.customerService.getCustomers().pipe(catchError(() => of([] as Customer[]))),
+          }).subscribe(({ operations, accounts, customers }) => {
+            // id du compte -> "Courant •••• 1A2B" + nom du titulaire
+            const names = new Map(customers.map((c) => [c.id, c.name]));
+            this.accountInfo.set(new Map(accounts.map((a) => [a.id!,
+              { label: `${accountLabel(a.type)} ${maskId(a.id)}`, owner: names.get(a.customerId) }])));
+            this.operations.set(operations);
+          });
+        }
+
+        filtered = computed(() => this.operations().filter((o) => {
+          if (this.filter() === 'CREDIT' && o.type !== 'CREDIT') return false;
+          if (this.filter() === 'DEBIT' && o.type !== 'DEBIT') return false;
+          if (this.filter() === 'TRANSFER' && !o.relatedAccountId) return false;
+          // + recherche sur le libellé, le compte et le nom du titulaire
+          return true;
+        }));
+      </script>
+      <p>Indicateurs (total crédité, total débité, nombre d'opérations, opérations du jour), onglets Toutes / Crédits / Débits / Virements, et recherche instantanée — le tout calculé côté front avec des <code>computed</code>, sans nouvel appel HTTP.</p>
+    </li>
+    <li>
+      <h3>L'espace client</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="my-space/my-space.ts (extrait)">
+        load() {
+          forkJoin({
+            accounts: this.accountService.getMyAccounts(),       // GET /me/accounts
+            operations: this.operationService.getMyOperations(), // GET /me/operations
+          }).subscribe(({ accounts, operations }) => {
+            this.accounts.set(accounts);
+            this.operations.set(operations);
+          });
+        }
+
+        total = computed(() => this.accounts().reduce((s, a) => s + (a.balance ?? 0), 0));
+
+        /** Entrées / sorties des 30 derniers jours */
+        month = computed(() => {
+          const since = Date.now() - 30 * 24 * 3600 * 1000;
+          const recent = this.operations().filter((o) => new Date(o.date).getTime() >= since);
+          return {
+            in: recent.filter((o) => o.type === 'CREDIT').reduce((s, o) => s + o.amount, 0),
+            out: recent.filter((o) => o.type === 'DEBIT').reduce((s, o) => s + o.amount, 0),
+          };
+        });
+      </script>
+      <p>« Bonjour, Amine », une carte de solde total en dégradé, les entrées/sorties du mois, ses comptes en cartes cliquables et ses 15 dernières opérations. Les endpoints <code>/me/...</code> évitent au front de manipuler un identifiant de client.</p>
+    </li>
+    <li>
+      <h3>Le tableau de bord : dernières opérations</h3>
+      <p>La page Comptes de l'administrateur charge en plus les opérations (<code>forkJoin</code>) et affiche les 6 plus récentes, avec un lien « Tout voir » vers <code>/operations</code>.</p>
+    </li>
+    <li>
+      <h3>Des messages d'erreur utiles</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="shared/account-type.ts (errorMessage)">
+        export function errorMessage(error: any): string {
+          if (error?.status === 0) return 'Impossible de joindre le serveur. Les services sont-ils démarrés ?';
+          if (error?.error?.message) return error.error.message;   // {status, message} des services
+          switch (error?.status) {
+            case 401: return 'Session expirée : reconnectez-vous.';
+            case 403: return "Accès refusé : vous n'avez pas les droits pour cette action.";
+            case 404: return 'Ressource introuvable (le service démarre peut-être encore, réessayez dans quelques secondes).';
+            case 503: return 'Service momentanément indisponible, réessayez dans quelques secondes.';
+          }
+          return error?.message || error?.statusText || 'Erreur inconnue';
+        }
+      </script>
+    </li>
+  </ol>
+
+  <h2>Styles ajoutés au design system</h2>
+  <table>
+    <thead><tr><th>Classes</th><th>Usage</th></tr></thead>
+    <tbody>
+      <tr><td><code>.field</code>, <code>.form-grid</code>, <code>.check</code>, <code>select.input</code>, <code>.input.amount</code></td><td>Formulaires (connexion, opération, nouveau client)</td></tr>
+      <tr><td><code>.alert-error</code>, <code>.alert-success</code>, <code>.alert-info</code></td><td>Messages de retour</td></tr>
+      <tr><td><code>.modal-backdrop</code>, <code>.modal</code>, <code>.modal-head/body/foot</code></td><td>Fenêtre modale</td></tr>
+      <tr><td><code>.spin</code></td><td>Indicateur de chargement dans un bouton</td></tr>
+      <tr><td><code>.amount-credit</code>, <code>.amount-debit</code></td><td>Montants signés en vert / rouge</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Parcours à tester</h2>
+  <ol class="flow">
+    <li><span>Se connecter avec <code>admin</code> / <code>admin123</code> → tableau de bord et menu d'administration.</span></li>
+    <li><span>Clients → « Nouveau client » (ex. Sara, identifiant <code>sara</code>, mot de passe <code>1234</code>) → « Ouvrir un compte » avec 1 500 MAD.</span></li>
+    <li><span>Ouvrir le détail d'un compte : bandeau « Consultation uniquement », pas de formulaire. Copier l'identifiant d'un compte de Mohammed.</span></li>
+    <li><span>Se déconnecter, se connecter avec <code>sara</code> → espace client avec uniquement son compte.</span></li>
+    <li><span>Ouvrir son compte : faire un crédit, un débit trop élevé (message d'erreur), puis un virement « Autre bénéficiaire » vers le compte de Mohammed (identifiant collé).</span></li>
+    <li><span>Taper <code>/operations</code> dans l'URL → redirection vers <code>/me</code> (guard).</span></li>
+    <li><span>Se reconnecter en admin → Opérations → filtrer sur « Virements », rechercher « Sara » : le virement apparaît des deux côtés.</span></li>
+  </ol>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

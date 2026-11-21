@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 2 · Customer Service · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Customer Service</h1>
+  <p class="lead">Le premier service métier : il gère les clients, les expose en REST et les rend utilisables par l'IA grâce aux outils MCP.</p>
+  <div class="callout">
+    <i class="bi bi-signpost-split"></i>
+    <div><strong>Évolutions ultérieures</strong><p>Cette étape présente la version initiale. Plus tard, la base passe à PostgreSQL (<a href="09-postgresql.html">étape 9</a>), l’entité reçoit des validations (<code></code>, <code></code>) et les endpoints sont protégés par token : liste et création réservées à l’administrateur, un client ne lit que sa fiche (<a href="11-security-backend.html">étape 11</a>).</p></div>
+  </div>
+
+  <h2>Structure en couches</h2>
+  <p>Le service suit l'organisation classique d'une application Spring : chaque couche a une seule responsabilité.</p>
+  <pre class="tree"><b>customer-service/src/main/java/ma/ebank/app/customerservice/</b>
+├── CustomerServiceApplication.java   <em># point d'entrée + données de démo</em>
+├── <b>entities/</b>Customer.java            <em># table "customer" (JPA)</em>
+├── <b>repository/</b>CustomerRepository.java <em># accès aux données (Spring Data)</em>
+├── <b>service/</b>CustomerService.java       <em># contrat métier</em>
+│   └── CustomerServiceImpl.java       <em># implémentation + @McpTool</em>
+└── <b>controllers/</b>CustomerRestController.java <em># API REST</em></pre>
+  <ol class="flow">
+    <li><span><strong>Controller</strong> : reçoit la requête HTTP, délègue au service, renvoie du JSON.</span></li>
+    <li><span><strong>Service</strong> : logique métier et transactions ; c'est ici qu'on déclare les outils MCP.</span></li>
+    <li><span><strong>Repository</strong> : lit et écrit en base sans écrire de SQL.</span></li>
+    <li><span><strong>Entité</strong> : représentation Java d'une ligne de table.</span></li>
+  </ol>
+
+  <h2>Pas à pas</h2>
+  <ol class="steps">
+    <li>
+      <h3>L'entité Customer</h3>
+      <script type="text/x-code" data-lang="java" data-file="entities/Customer.java">
+        package ma.ebank.app.customerservice.entities;
+
+        import jakarta.persistence.Entity;
+        import jakarta.persistence.GeneratedValue;
+        import jakarta.persistence.Id;
+        import lombok.*;
+
+        @Entity
+        @Data @NoArgsConstructor
+        @AllArgsConstructor @Builder
+        public class Customer {
+            @Id @GeneratedValue
+            private Long id;
+            private String name;
+            private String email;
+        }
+      </script>
+      <ul>
+        <li><code>@Entity</code> : JPA crée la table <code>customer</code> automatiquement dans H2.</li>
+        <li><code>@Id @GeneratedValue</code> : clé primaire auto-incrémentée.</li>
+        <li><code>@Data</code> (Lombok) : getters, setters, <code>equals</code>, <code>hashCode</code>, <code>toString</code>.</li>
+        <li><code>@Builder</code> : construction lisible, <code>Customer.builder().name("Amine").build()</code>.</li>
+        <li><code>@NoArgsConstructor</code> est <strong>obligatoire</strong> pour JPA et pour la désérialisation JSON.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>Le repository</h3>
+      <script type="text/x-code" data-lang="java" data-file="repository/CustomerRepository.java">
+        @Repository
+        public interface CustomerRepository extends JpaRepository<Customer, Long> {
+        }
+      </script>
+      <p>Hériter de <code>JpaRepository&lt;Customer, Long&gt;</code> fournit gratuitement <code>findAll()</code>, <code>findById()</code>, <code>save()</code>, <code>deleteById()</code>… Spring génère l'implémentation au démarrage.</p>
+    </li>
+    <li>
+      <h3>Le contrat de service</h3>
+      <script type="text/x-code" data-lang="java" data-file="service/CustomerService.java">
+        public interface CustomerService {
+            List<Customer> getAllCustomers();
+            Customer getCustomerById(Long id);
+            Customer saveCustomer(Customer customer);
+        }
+      </script>
+      <p>Programmer contre une interface permet de changer d'implémentation (ou de la simuler dans les tests) sans toucher au controller.</p>
+    </li>
+    <li>
+      <h3>L'implémentation et les outils MCP</h3>
+      <script type="text/x-code" data-lang="java" data-file="service/CustomerServiceImpl.java">
+        @Service
+        @Transactional
+        public class CustomerServiceImpl implements CustomerService {
+            private CustomerRepository customerRepository;
+
+            public CustomerServiceImpl(CustomerRepository customerRepository) {
+                this.customerRepository = customerRepository;
+            }
+
+            @Override
+            @McpTool(description = "Get All customers")
+            public List<Customer> getAllCustomers() {
+                return this.customerRepository.findAll();
+            }
+
+            @Override
+            @McpTool(description = "Find customer by id ")
+            public Customer getCustomerById(@McpToolParam(description = "the customer id") Long id) {
+                return this.customerRepository.findById(id)
+                        .orElseThrow(() -> new RuntimeException("Customer not found"));
+            }
+
+            @Override
+            @McpTool(description = "Save new Customer")
+            public Customer saveCustomer(@McpToolParam(description = "the customer to save (name , email)")
+                                         Customer customer) {
+                return this.customerRepository.save(customer);
+            }
+        }
+      </script>
+      <ul>
+        <li><strong>Injection par constructeur</strong> : Spring passe automatiquement le repository (recommandé plutôt que <code>@Autowired</code> sur un champ).</li>
+        <li><code>@Transactional</code> : chaque méthode s'exécute dans une transaction.</li>
+        <li><code>@McpTool</code> : la méthode devient un <strong>outil</strong> que l'IA peut appeler. La <code>description</code> est lue par le modèle pour décider quand l'utiliser — soignez-la.</li>
+        <li><code>@McpToolParam</code> décrit chaque paramètre ; le modèle s'en sert pour remplir les arguments.</li>
+      </ul>
+      <div class="callout tip">
+        <i class="bi bi-lightbulb"></i>
+        <div><strong>Bonne pratique MCP</strong><p>Des descriptions précises (« Retourne la liste de tous les clients avec id, nom et e-mail ») donnent de bien meilleurs résultats que des descriptions vagues. Le modèle n'a <em>que</em> ce texte pour comprendre l'outil.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Le controller REST</h3>
+      <script type="text/x-code" data-lang="java" data-file="controllers/CustomerRestController.java">
+        @RestController
+        public class CustomerRestController {
+            private CustomerService customerService;
+
+            CustomerRestController(CustomerService customerService) {
+                this.customerService = customerService;
+            }
+
+            @GetMapping("/customers")
+            public List<Customer> getAllCustomers() {
+                return this.customerService.getAllCustomers();
+            }
+
+            @GetMapping("/customers/{id}")
+            public Customer getCustomerById(@PathVariable Long id) {
+                return this.customerService.getCustomerById(id);
+            }
+
+            @PostMapping("/customers")
+            public Customer createCustomer(@RequestBody Customer customer) {
+                return this.customerService.saveCustomer(customer);
+            }
+        }
+      </script>
+      <p><code>@PathVariable Long id</code> fonctionne ici car le nom du paramètre Java (<code>id</code>) correspond au nom dans l'URL (<code>{id}</code>). Sinon, il faut l'écrire explicitement : <code>@PathVariable("id")</code>.</p>
+    </li>
+    <li>
+      <h3>Des données de démonstration</h3>
+      <script type="text/x-code" data-lang="java" data-file="CustomerServiceApplication.java">
+        @SpringBootApplication
+        public class CustomerServiceApplication {
+
+            public static void main(String[] args) {
+                SpringApplication.run(CustomerServiceApplication.class, args);
+            }
+
+            @Bean
+            CommandLineRunner commandLineRunner(CustomerService customerService) {
+                return args -> {
+                    List<String> names = List.of("Mohammed", "Amine", "Yassine");
+                    names.forEach(name -> customerService.saveCustomer(Customer.builder()
+                            .name(name)
+                            .email(name + "@gmail.com")
+                            .build()));
+                };
+            }
+        }
+      </script>
+      <p>Un <code>CommandLineRunner</code> s'exécute juste après le démarrage. Comme H2 est en mémoire, les trois clients sont recréés à chaque lancement (ids 1, 2, 3).</p>
+    </li>
+    <li>
+      <h3>La configuration</h3>
+      <script type="text/x-code" data-lang="ini" data-file="src/main/resources/application.properties">
+        spring.application.name=customer-service
+        server.port=8082
+        spring.datasource.url=jdbc:h2:mem:customer-db
+
+        # Eureka
+        spring.cloud.discovery.enabled=true
+        eureka.instance.prefer-ip-address=true
+        eureka.instance.ip-address=127.0.0.1
+        eureka.instance.instance-id=${spring.application.name}:${server.port}
+        eureka.client.service-url.defaultZone=${EUREKA_URL:http://localhost:8761/eureka/}
+
+        # Config server non utilisé
+        spring.cloud.config.enabled=false
+
+        # MCP : transport HTTP "streamable"
+        spring.ai.mcp.server.protocol=streamable
+      </script>
+      <ul>
+        <li><code>spring.application.name</code> : c'est ce nom (en majuscules) qui apparaît dans Eureka et dans l'URL de la gateway.</li>
+        <li><code>jdbc:h2:mem:customer-db</code> : base en mémoire nommée.</li>
+        <li><code>spring.ai.mcp.server.protocol=streamable</code> : expose les outils sur <code>/mcp</code> en <em>Streamable HTTP</em>, le transport moderne de MCP.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>Tester</h3>
+      <script type="text/x-code" data-lang="bash">
+        # Liste
+        curl http://localhost:8082/customers
+
+        # Un client
+        curl http://localhost:8082/customers/2
+
+        # Création
+        curl -X POST http://localhost:8082/customers \
+             -H "Content-Type: application/json" \
+             -d '{"name":"Sara","email":"sara@gmail.com"}'
+      </script>
+      <script type="text/x-code" data-lang="json" data-file="Réponse de GET /customers">
+        [
+          { "id": 1, "name": "Mohammed", "email": "Mohammed@gmail.com" },
+          { "id": 2, "name": "Amine",    "email": "Amine@gmail.com" },
+          { "id": 3, "name": "Yassine",  "email": "Yassine@gmail.com" }
+        ]
+      </script>
+      <p>Swagger UI : <code>http://localhost:8082/swagger-ui.html</code>. Dans Eureka, <code>CUSTOMER-SERVICE</code> apparaît désormais.</p>
+    </li>
+  </ol>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

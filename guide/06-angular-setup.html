@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 6 · Projet Angular & design system · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Projet Angular & design system</h1>
+  <p class="lead">Créer le projet Angular 22, le configurer (HTTP, routes, locale française), puis poser le design system violet et le layout avec sidebar.</p>
+
+  <h2>Créer le projet</h2>
+  <ol class="steps">
+    <li>
+      <h3>Installer la CLI et générer l'application</h3>
+      <script type="text/x-code" data-lang="bash">
+        npm install -g @angular/cli
+        ng new angular-front --style=css --ssr=false
+        cd angular-front
+        npm install bootstrap-icons
+      </script>
+      <p>Angular 22 génère par défaut des <strong>composants standalone</strong> (plus de <code>NgModule</code>) et des fichiers sans suffixe (<code>app.ts</code> au lieu de <code>app.component.ts</code>).</p>
+    </li>
+    <li>
+      <h3>Générer les composants et services</h3>
+      <script type="text/x-code" data-lang="bash">
+        ng g c accounts
+        ng g c account-details
+        ng g c customers
+        ng g c chat
+        ng g s services/account
+        ng g s services/customer
+        ng g s services/chat
+      </script>
+    </li>
+    <li>
+      <h3>Structure finale</h3>
+      <pre class="tree"><b>angular-front/src/</b>
+├── index.html              <em># police Inter</em>
+├── styles.css              <em># design system global</em>
+├── main.ts
+└── <b>app/</b>
+    ├── app.ts / app.html / app.css   <em># layout : sidebar + router-outlet</em>
+    ├── app.config.ts       <em># providers : HTTP, router, locale</em>
+    ├── app.routes.ts
+    ├── <b>model/</b>account.model.ts
+    ├── <b>services/</b>          <em># api.config, account, customer, chat</em>
+    ├── <b>shared/</b>            <em># avatar, markdown.pipe, account-type</em>
+    ├── <b>accounts/</b>          <em># liste des comptes</em>
+    ├── <b>account-details/</b>   <em># détail d'un compte</em>
+    ├── <b>customers/</b>         <em># clients et leurs comptes</em>
+    └── <b>chat/</b>              <em># assistant IA</em></pre>
+    </li>
+  </ol>
+
+  <h2>Configuration de l'application</h2>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/app.config.ts">
+    import { ApplicationConfig, LOCALE_ID, provideBrowserGlobalErrorListeners } from '@angular/core';
+    import { provideRouter, withComponentInputBinding } from '@angular/router';
+    import { provideHttpClient, withFetch } from '@angular/common/http';
+    import { registerLocaleData } from '@angular/common';
+    import localeFr from '@angular/common/locales/fr';
+    import { routes } from './app.routes';
+
+    // Dates et montants au format français (ex. 29 573,85 · 8 novembre 2026)
+    registerLocaleData(localeFr);
+
+    export const appConfig: ApplicationConfig = {
+      providers: [
+        provideBrowserGlobalErrorListeners(),
+        provideRouter(routes, withComponentInputBinding()),
+        provideHttpClient(withFetch()),
+        { provide: LOCALE_ID, useValue: 'fr' },
+      ],
+    };
+  </script>
+  <table>
+    <thead><tr><th>Provider</th><th>Pourquoi</th></tr></thead>
+    <tbody>
+      <tr><td><code>provideHttpClient(withFetch())</code></td><td>Indispensable pour injecter <code>HttpClient</code>. <strong>Il manquait</strong> dans la première version : l'application plantait au premier appel.</td></tr>
+      <tr><td><code>withComponentInputBinding()</code></td><td>Lie les paramètres d'URL (<code>:id</code>, <code>?id=</code>) aux <code>input()</code> des composants.</td></tr>
+      <tr><td><code>LOCALE_ID: 'fr'</code> + <code>registerLocaleData</code></td><td>Les pipes <code>date</code> et <code>number</code> affichent « 8 novembre 2026 » et « 29 573,85 ».</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Les routes</h3>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/app.routes.ts">
+    export const routes: Routes = [
+      { path: '', redirectTo: 'accounts', pathMatch: 'full' },
+      { path: 'accounts', component: Accounts },
+      { path: 'accounts/:id', component: AccountDetails },
+      { path: 'customers', component: Customers },
+      { path: 'chat', component: Chat },
+      { path: '**', redirectTo: 'accounts' },
+    ];
+  </script>
+
+  <h2 id="design-system">Le design system</h2>
+  <p>Plutôt que Bootstrap, l'interface repose sur un petit design system CSS maison, défini une seule fois dans <code>styles.css</code> et réutilisé par tous les composants. C'est ce même thème que reprend ce guide.</p>
+
+  <h3>1. Les tokens</h3>
+  <p>Toutes les couleurs, rayons et ombres sont des <strong>variables CSS</strong>. Changer la marque = changer quelques lignes.</p>
+  <script type="text/x-code" data-lang="css" data-file="src/styles.css (tokens)">
+    :root {
+      --violet-50: #f5f3ff;
+      --violet-100: #ece8ff;
+      --violet-500: #7c5cff;   /* couleur principale */
+      --violet-600: #6a48f5;
+      --violet-700: #5534d6;
+
+      --bg: #f6f6fa;           /* fond gris très clair */
+      --surface: #ffffff;      /* cartes */
+      --border: #ececf3;
+
+      --text: #1c1b2e;
+      --muted: #8b8ba3;
+
+      --grad-brand: linear-gradient(135deg, #8b6cff 0%, #6a48f5 55%, #5534d6 100%);
+      --grad-soft: linear-gradient(120deg, #f1ecff 0%, #e6f0ff 50%, #fbeaff 100%);
+      --grad-orb: radial-gradient(circle at 30% 30%, #ffb3d9 0%, transparent 45%),
+                  radial-gradient(circle at 70% 35%, #8b6cff 0%, transparent 55%),
+                  radial-gradient(circle at 50% 80%, #ff9f6b 0%, transparent 55%),
+                  radial-gradient(circle at 50% 50%, #c26bff 0%, #6a48f5 100%);
+
+      --radius: 14px;
+      --font: "Inter", system-ui, sans-serif;
+    }
+  </script>
+
+  <h3>2. Les composants CSS réutilisables</h3>
+  <table>
+    <thead><tr><th>Classe</th><th>Usage</th></tr></thead>
+    <tbody>
+      <tr><td><code>.page</code>, <code>.page-header</code>, <code>.page-title</code></td><td>Mise en page commune de chaque écran.</td></tr>
+      <tr><td><code>.card</code>, <code>.card-header</code></td><td>Conteneurs blancs à bordure fine.</td></tr>
+      <tr><td><code>.btn</code>, <code>.btn-primary</code>, <code>.btn-ghost</code>, <code>.btn-icon</code></td><td>Boutons (dégradé violet ou contour).</td></tr>
+      <tr><td><code>.pill</code>, <code>.pill-violet</code>, <code>.pill-green</code></td><td>Statuts « Épargne » / « Courant ».</td></tr>
+      <tr><td><code>.segmented</code></td><td>Onglets Tous / Épargne / Courant.</td></tr>
+      <tr><td><code>.table</code>, <code>.money</code>, <code>.mono</code></td><td>Tableaux de données, montants alignés.</td></tr>
+      <tr><td><code>.hovercard-host</code>, <code>.hovercard</code></td><td>Carte profil au survol d'un client (100 % CSS).</td></tr>
+      <tr><td><code>.skeleton</code>, <code>.state</code></td><td>Chargement animé, états vide et erreur.</td></tr>
+      <tr><td><code>.orb</code></td><td>Orbe en dégradé, identité de l'assistant IA.</td></tr>
+      <tr><td><code>.md</code></td><td>Mise en forme des réponses Markdown du chatbot.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3. Exemple : la carte au survol</h3>
+  <script type="text/x-code" data-lang="css" data-file="src/styles.css (extrait)">
+    .hovercard-host { position: relative; display: inline-block; }
+
+    .hovercard {
+      position: absolute;
+      top: calc(100% + 8px);
+      width: 260px;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(-4px);
+      transition: opacity .15s, transform .15s, visibility .15s;
+    }
+
+    /* Affichée au survol ET au focus clavier (accessibilité) */
+    .hovercard-host:hover .hovercard,
+    .hovercard-host:focus-within .hovercard {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+    }
+  </script>
+  <div class="callout tip">
+    <i class="bi bi-lightbulb"></i>
+    <div><strong>Global ou composant ?</strong><p>Les styles partagés vont dans <code>styles.css</code> ; les styles propres à un écran dans le <code>.css</code> du composant (encapsulés par Angular). Le budget Angular limite chaque CSS de composant (avertissement à 6 kB) : c'est un bon garde-fou.</p></div>
+  </div>
+
+  <h2>Le layout avec sidebar</h2>
+  <script type="text/x-code" data-lang="html" data-file="src/app/app.html">
+    <div class="shell">
+      <aside class="sidebar">
+        <a class="brand" routerLink="/accounts">
+          <span class="brand-logo"><i class="bi bi-bank2"></i></span>
+          <span class="brand-name">E-Bank</span>
+        </a>
+
+        <nav class="nav">
+          <span class="nav-section">Menu</span>
+          <a class="nav-item" routerLink="/accounts" routerLinkActive="active">
+            <i class="bi bi-wallet2"></i><span>Comptes</span>
+          </a>
+          <a class="nav-item" routerLink="/customers" routerLinkActive="active">
+            <i class="bi bi-people"></i><span>Clients</span>
+          </a>
+          <a class="nav-item" routerLink="/chat" routerLinkActive="active">
+            <i class="bi bi-stars"></i><span>Assistant IA</span>
+          </a>
+        </nav>
+
+        <a class="promo" routerLink="/chat"> … carte « Assistant IA » … </a>
+      </aside>
+
+      <main class="main">
+        <router-outlet />
+      </main>
+    </div>
+  </script>
+  <script type="text/x-code" data-lang="css" data-file="src/app/app.css (extrait)">
+    .shell {
+      display: grid;
+      grid-template-columns: 252px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    .sidebar { position: sticky; top: 0; height: 100vh; }
+
+    .nav-item.active {
+      color: var(--violet-700);
+      background: linear-gradient(90deg, #ece6ff 0%, #f1edff 60%, #fbe9ff 100%);
+      box-shadow: inset 3px 0 0 var(--violet-500);   /* barre verticale à gauche */
+    }
+
+    /* Mobile : la sidebar devient une barre horizontale */
+    @media (max-width: 900px) {
+      .shell { grid-template-columns: 1fr; }
+      .sidebar { height: auto; flex-direction: row; }
+    }
+  </script>
+  <p><code>routerLinkActive="active"</code> ajoute la classe <code>active</code> au lien de la page courante. N'oubliez pas d'importer <code>RouterLink</code>, <code>RouterLinkActive</code> et <code>RouterOutlet</code> dans <code>imports</code> du composant <code>App</code>.</p>
+
+  <h2>Les briques partagées</h2>
+  <h3>Composant Avatar</h3>
+  <p>Un avatar à initiales dont la couleur est calculée à partir du nom : le même client a toujours la même couleur.</p>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/shared/avatar.ts">
+    @Component({
+      selector: 'app-avatar',
+      template: `<span class="avatar"
+          [style.width.px]="size()" [style.height.px]="size()"
+          [style.font-size.px]="size() * 0.38"
+          [style.background]="background()">{{ initials() }}</span>`,
+    })
+    export class Avatar {
+      name = input<string | undefined>('');
+      size = input(36);
+
+      initials = computed(() => {
+        const parts = (this.name() || '?').trim().split(/\s+/);
+        return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || '?';
+      });
+
+      background = computed(() => {
+        let hash = 0;
+        for (const ch of this.name() || '') hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+        const hues = [255, 270, 285, 300, 320, 230, 210];   // violets, roses, bleus
+        const h = hues[hash % hues.length];
+        return `linear-gradient(135deg, hsl(${h} 85% 72%), hsl(${h + 25} 70% 55%))`;
+      });
+    }
+  </script>
+  <p><code>input()</code> et <code>computed()</code> sont des <strong>signals</strong> : quand <code>name</code> change, <code>initials</code> et <code>background</code> sont recalculés automatiquement.</p>
+
+  <h3>Helpers de type de compte</h3>
+  <script type="text/x-code" data-lang="typescript" data-file="src/app/shared/account-type.ts">
+    export type AccountKind = 'SAVING' | 'CURRENT' | 'OTHER';
+
+    export function accountKind(type?: string): AccountKind {
+      const t = (type || '').toUpperCase();
+      if (t.startsWith('SAVING')) return 'SAVING';
+      if (t.startsWith('CURRENT')) return 'CURRENT';
+      return 'OTHER';
+    }
+
+    export function accountLabel(type?: string): string {   // "Épargne" / "Courant"
+      switch (accountKind(type)) {
+        case 'SAVING': return 'Épargne';
+        case 'CURRENT': return 'Courant';
+        default: return type || '—';
+      }
+    }
+
+    export function errorMessage(error: any): string {
+      if (error?.status === 0) return 'Impossible de joindre la gateway (http://localhost:9999). Les services sont-ils démarrés ?';
+      return error?.error?.message || error?.message || error?.statusText || 'Erreur inconnue';
+    }
+  </script>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

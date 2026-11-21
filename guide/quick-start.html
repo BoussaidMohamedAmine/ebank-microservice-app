@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Démarrage rapide · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Démarrage rapide</h1>
+  <p class="lead">Lancez toute l'application en quelques minutes, avec Docker (recommandé) ou service par service.</p>
+
+  <h2>Option A — Docker (recommandé)</h2>
+  <p>Seul <strong>Docker Desktop</strong> est nécessaire. Java, Maven et Node sont utilisés <em>dans</em> les conteneurs de build.</p>
+  <ol class="steps">
+    <li>
+      <h4>Récupérer le projet</h4>
+      <script type="text/x-code" data-lang="bash">
+        git clone https://github.com/BoussaidMohamedAmine/ebank-microservice-app.git
+        cd ebank-microservice-app
+      </script>
+    </li>
+    <li>
+      <h4>Créer le fichier d'environnement</h4>
+      <div class="tabs">
+        <div class="tab" data-label="Windows">
+          <script type="text/x-code" data-lang="bash">copy .env.example .env</script>
+        </div>
+        <div class="tab" data-label="Linux / macOS">
+          <script type="text/x-code" data-lang="bash">cp .env.example .env</script>
+        </div>
+      </div>
+      <p>Les valeurs par défaut suffisent. Ajoutez vos tokens Telegram/Discord plus tard si besoin.</p>
+    </li>
+    <li>
+      <h4>Construire et démarrer</h4>
+      <script type="text/x-code" data-lang="bash">docker compose up -d --build</script>
+      <p>Le premier build télécharge les dépendances Maven et npm (quelques minutes). Les suivants utilisent le cache.</p>
+    </li>
+    <li>
+      <h4>Vérifier l'état des conteneurs</h4>
+      <script type="text/x-code" data-lang="bash">docker compose ps</script>
+      <p>Tous les services Spring doivent être <code>healthy</code>. Attendez ensuite <strong>~30 secondes</strong> : le temps que chaque service s'enregistre dans Eureka et que la gateway rafraîchisse ses routes.</p>
+    </li>
+    <li>
+      <h4>Ouvrir l'application et se connecter</h4>
+      <p>Front : <a href="http://localhost:8080">http://localhost:8080</a> · Eureka : <a href="http://localhost:8761">http://localhost:8761</a></p>
+      <table>
+        <thead><tr><th>Identifiant</th><th>Mot de passe</th><th>Espace</th></tr></thead>
+        <tbody>
+          <tr><td><code>admin</code></td><td><code>admin123</code></td><td>Administrateur : consultation des clients, comptes et opérations, création de clients</td></tr>
+          <tr><td><code>amine</code> (ou <code>mohammed</code>, <code>yassine</code>)</td><td><code>1234</code></td><td>Client : ses comptes, ses opérations, crédit / débit / virement</td></tr>
+        </tbody>
+      </table>
+    </li>
+  </ol>
+
+  <div class="callout">
+    <i class="bi bi-cpu"></i>
+    <div><strong>Le modèle de langage</strong><p>Par défaut, l'agent utilise l'Ollama installé sur votre machine (<code>host.docker.internal:11434</code>). Installez-le et téléchargez le modèle : <code>ollama pull granite4.1:8b</code>. Pour l'exécuter dans Docker à la place, voir <a href="08-docker.html#ollama-dans-docker">Ollama dans Docker</a>.</p></div>
+  </div>
+
+  <h2>Option B — Sans Docker</h2>
+  <p>Chaque micro-service est un projet Maven indépendant avec son propre wrapper <code>mvnw</code>. Sans Docker, les services utilisent automatiquement <strong>H2 en mémoire</strong> (pas besoin de PostgreSQL). Ouvrez <strong>un terminal par service</strong> et respectez l'ordre :</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>#</th><th>Service</th><th>Port</th><th>Pourquoi cet ordre</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><code>discovery-service</code></td><td>8761</td><td>L'annuaire doit exister avant que les autres s'y enregistrent</td></tr>
+        <tr><td>2</td><td><code>customer-service</code></td><td>8082</td><td>Utilisé par ebank-service (Feign) et par l'agent (MCP)</td></tr>
+        <tr><td>3</td><td><code>ebank-service</code></td><td>8083</td><td>Crée ses comptes de démo en appelant customer-service</td></tr>
+        <tr><td>4</td><td><code>auth-service</code></td><td>8084</td><td>Connexion et tokens (indépendant des autres)</td></tr>
+        <tr><td>5</td><td><code>ebank-bot</code></td><td>8050</td><td>Se connecte aux serveurs MCP des deux services au démarrage</td></tr>
+        <tr><td>6</td><td><code>gateway-service</code></td><td>9999</td><td>Construit ses routes à partir des services déjà enregistrés</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="tabs">
+    <div class="tab" data-label="Windows">
+      <script type="text/x-code" data-lang="bash">
+        cd discovery-service ; .\mvnw.cmd spring-boot:run
+        cd customer-service  ; .\mvnw.cmd spring-boot:run
+        cd ebank-service     ; .\mvnw.cmd spring-boot:run
+        cd auth-service      ; .\mvnw.cmd spring-boot:run
+        cd ebank-bot         ; .\mvnw.cmd spring-boot:run
+        cd gateway-service   ; .\mvnw.cmd spring-boot:run
+      </script>
+    </div>
+    <div class="tab" data-label="Linux / macOS">
+      <script type="text/x-code" data-lang="bash">
+        cd discovery-service && ./mvnw spring-boot:run
+        cd customer-service  && ./mvnw spring-boot:run
+        cd ebank-service     && ./mvnw spring-boot:run
+        cd auth-service      && ./mvnw spring-boot:run
+        cd ebank-bot         && ./mvnw spring-boot:run
+        cd gateway-service   && ./mvnw spring-boot:run
+      </script>
+    </div>
+  </div>
+  <p>Puis le front :</p>
+  <script type="text/x-code" data-lang="bash">
+    cd angular-front
+    npm install
+    npm start          # http://localhost:4200
+  </script>
+
+  <h2>Vérifier que tout fonctionne</h2>
+  <p>Depuis l'ajout de l'authentification, l'API exige un token. Le plus simple est d'utiliser l'interface ; en ligne de commande :</p>
+  <script type="text/x-code" data-lang="bash">
+    G=http://localhost:9999
+    ADMIN=$(curl -s -X POST $G/AUTH-SERVICE/auth/login -H "Content-Type: application/json" \
+            -d '{"username":"admin","password":"admin123"}' | sed 's/.*"accessToken":"\([^"]*\)".*/\1/')
+
+    curl -H "Authorization: Bearer $ADMIN" $G/CUSTOMER-SERVICE/customers     # Mohammed, Amine, Yassine
+    curl -H "Authorization: Bearer $ADMIN" $G/EBANK-SERVICE/accounts         # 12 comptes
+    curl -H "Authorization: Bearer $ADMIN" $G/EBANK-SERVICE/operations       # historique
+  </script>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>URL</th><th>Résultat attendu</th></tr></thead>
+      <tbody>
+        <tr><td><a href="http://localhost:8761">localhost:8761</a></td><td>Eureka avec AUTH-SERVICE, CUSTOMER-SERVICE, EBANK-SERVICE, EBANK-BOT, GATEWAY-SERVICE</td></tr>
+        <tr><td><code>localhost:9999/EBANK-SERVICE/accounts</code> sans token</td><td><strong>401</strong> : la sécurité est active</td></tr>
+        <tr><td><code>localhost:8083/swagger-ui.html</code></td><td>Documentation Swagger de ebank-service</td></tr>
+        <tr><td><code>docker compose exec postgres psql -U ebank -d ebank_db -c "select count(*) from bank_account;"</code></td><td>12 (Docker uniquement)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout warning">
+    <i class="bi bi-exclamation-triangle"></i>
+    <div><strong>Un 404 juste après le démarrage ?</strong><p>C'est normal pendant quelques secondes : la gateway ne connaît un service qu'après son enregistrement dans Eureka. Voir <a href="troubleshooting.html">Dépannage</a>.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

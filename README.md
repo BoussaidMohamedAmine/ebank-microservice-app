@@ -2,6 +2,8 @@
 
 Application bancaire construite en **micro-services**. Elle gère des **clients**, leurs **comptes bancaires** et leurs **opérations** (crédit, débit, virement), avec une **authentification par rôles** (administrateur / client). Un **assistant conversationnel (IA)** interroge les micro-services via le protocole **MCP (Model Context Protocol)** ; on peut lui parler depuis l'interface **Angular**, sur **Telegram** ou sur **Discord**. Toute la stack se lance avec **Docker Compose** et une base **PostgreSQL**.
 
+> **Note :** l'interface utilisateur (UI) a été réalisée avec l'aide d'un outil d'intelligence artificielle.
+
 > **Guide complet pas à pas :** ouvrez [`guide/index.html`](guide/index.html) dans un navigateur. Il explique l'architecture, toutes les dépendances, le code de chaque service, le front Angular, Docker, PostgreSQL, les opérations, la sécurité JWT et le dépannage.
 
 ---
@@ -324,19 +326,49 @@ Eureka (http://localhost:8761) doit lister AUTH-SERVICE, CUSTOMER-SERVICE, EBANK
 
 ## Captures d'écran
 
-> Ces captures datent de la première version de l'interface ; le design actuel (thème violet, connexion, espaces administrateur et client) est décrit dans le [guide](guide/index.html).
+> **Note :** l'interface utilisateur (UI) de ce projet a été réalisée avec l'aide d'un outil d'intelligence artificielle.
 
-### Front Angular — Liste des comptes
+### Connexion
 
-![Liste des comptes](screenshots/angular-accounts.png)
+Page de connexion avec les comptes de démonstration pré-remplissables.
 
-### Front Angular — Clients
+![Connexion](screenshots/new-login.png)
 
-![Clients](screenshots/angular-customers.png)
+### Administrateur — Comptes bancaires
 
-### Front Angular — Chatbot IA
+Tableau de bord : solde total, nombre de comptes par type, solde moyen, filtres Tous / Épargne / Courant, recherche et tableau de tous les comptes.
 
-![Chatbot Angular](screenshots/angular-chatbot.png)
+![Administrateur - Comptes](screenshots/new-admin-comptes.png)
+
+### Administrateur — Clients
+
+Fiches clients avec nombre de comptes et solde total, bouton « Nouveau client » (fiche + identifiants de connexion).
+
+![Administrateur - Clients](screenshots/new-admin-clients.png)
+
+### Administrateur — Opérations
+
+Historique de toutes les opérations groupé par jour : total crédité et débité, filtres Crédits / Débits / Virements, recherche par libellé, client ou compte.
+
+![Administrateur - Opérations](screenshots/new-admin-operation.png)
+
+### Administrateur — Assistant IA
+
+L'assistant (Spring AI + MCP) répond en interrogeant les micro-services.
+
+![Administrateur - Assistant IA](screenshots/new-admin-aiassistant.png)
+
+### Client — Mon espace
+
+Solde total, entrées et sorties des 30 derniers jours, comptes du client et dernières opérations.
+
+![Client - Mon espace](screenshots/new-client-dashboard.png)
+
+### Client — Détail d'un compte et nouvelle opération
+
+Carte du compte, formulaire Crédit / Débit / Virement réservé au titulaire, historique, informations et autres comptes.
+
+![Client - Détail du compte](screenshots/new-client-account-info.png)
 
 ### Bot Telegram
 

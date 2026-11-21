@@ -2,6 +2,8 @@
 
 Application bancaire construite en **micro-services**. Elle gère des **clients** et leurs **comptes bancaires**, et propose un **assistant conversationnel (IA)**. Cet assistant interroge les micro-services via le protocole **MCP (Model Context Protocol)**. On peut lui parler depuis une interface **Angular**, sur **Telegram** ou sur **Discord**.
 
+> **Guide complet pas à pas :** ouvrez [`guide/index.html`](guide/index.html) dans un navigateur. Il couvre l'architecture, toutes les dépendances, le code de chaque service, le front Angular, Docker et le dépannage.
+
 ---
 
 ## Sommaire
@@ -10,7 +12,8 @@ Application bancaire construite en **micro-services**. Elle gère des **clients*
 - [Technologies](#technologies)
 - [Les micro-services](#les-micro-services)
 - [Front-end Angular](#front-end-angular)
-- [Lancer le projet](#lancer-le-projet)
+- [Lancer avec Docker (recommandé)](#lancer-avec-docker-recommandé)
+- [Lancer le projet sans Docker](#lancer-le-projet)
 - [Captures d'écran](#captures-décran)
 - [Structure du projet](#structure-du-projet)
 
@@ -101,9 +104,20 @@ Gère les comptes bancaires (`id` UUID, `balance`, `createdAt`, `type`, `custome
 | GET     | `/accounts/customer/{id}` | Les comptes d'un client                           |
 | POST    | `/accounts`               | Créer un compte (`balance`, `type`, `customerId`) |
 
-- **OpenFeign** : `CustomerRestClient` appelle `customer-service` par son nom dans Eureka.
+**Opérations** (entité `AccountOperation` : type `CREDIT`/`DEBIT`, montant, libellé, solde après, compte lié pour un virement) :
+
+| Méthode | Endpoint                   | Rôle             | Description                                                     |
+| ------- | -------------------------- | ---------------- | --------------------------------------------------------------- |
+| POST    | `/accounts/{id}/credit`    | CLIENT titulaire | Créditer son compte `{amount, description}`                     |
+| POST    | `/accounts/{id}/debit`     | CLIENT titulaire | Débiter son compte (400 « Solde insuffisant » si besoin)         |
+| POST    | `/accounts/transfer`       | CLIENT titulaire | Virement depuis son compte vers n’importe quel compte `{fromAccountId, toAccountId, amount, description}` |
+| GET     | `/accounts/{id}/operations`| ADMIN ou titulaire | Historique d'un compte                                        |
+| GET     | `/operations`              | ADMIN            | Toutes les opérations                                           |
+| GET     | `/me/accounts`, `/me/operations` | CLIENT     | Comptes et opérations du client connecté                        |
+
+- **OpenFeign** : `CustomerRestClient` appelle `customer-service` par son nom dans Eureka, en relayant le token de l'utilisateur (ou un token de service court pour les appels internes).
 - **Resilience4j** : si `customer-service` est indisponible, la méthode `getDefaultCustomer` renvoie un client par défaut.
-- **Console H2** : `http://localhost:8083/h2-console` (JDBC URL : `jdbc:h2:mem:accounts-db`).
+- **Erreurs** : réponses JSON `{status, message}` (404 compte introuvable, 400 solde insuffisant / montant invalide, 403 accès refusé).
 
 ### 5. `ebank-bot` — port 8050
 
@@ -121,7 +135,33 @@ Canaux disponibles :
 | Telegram                                | si la variable `TELEGRAM_TOKEN` est définie (le bot accepte aussi les images) |
 | Discord                                 | avec le profil Spring `discord` et la variable `DISCORD_TOKEN`                |
 
-Modèle LLM : par défaut **Ollama en local** (`granite4.1:8b`). Une configuration **Groq / OpenAI** est disponible en commentaire dans `application.properties`.
+Modèle LLM : par défaut **Ollama en local** (`granite4.1:8b`). Une configuration **Groq / OpenAI** est disponible en commentaire dans `application.properties`. L'endpoint `/chat` est réservé aux administrateurs.
+
+### 6. `auth-service` — port 8084
+
+Authentification et rôles. Les utilisateurs sont stockés en base (mot de passe haché avec **BCrypt**) ; la connexion renvoie un **token JWT** signé (HS256) qui contient le rôle (`ADMIN` ou `CLIENT`) et, pour un client, son `customerId`.
+
+| Méthode | Endpoint       | Rôle    | Description                                              |
+| ------- | -------------- | ------- | -------------------------------------------------------- |
+| POST    | `/auth/login`  | public  | `{username, password}` → `{accessToken, user}`           |
+| GET     | `/auth/me`     | connecté | Utilisateur du token                                    |
+| GET     | `/auth/users`  | ADMIN   | Liste des comptes de connexion                           |
+| POST    | `/auth/users`  | ADMIN   | Créer les identifiants d'un client (`customerId`)        |
+
+Les autres services sont des **resource servers** : ils vérifient la signature du token avec le même secret (`JWT_SECRET`) et appliquent les règles d'accès. **L’administrateur consulte** (clients, comptes, opérations) sans jamais faire d’opération ; **seul le client** crédite, débite ou fait un virement, et uniquement depuis **ses** comptes. Un client ne peut lire que ses propres données (vérifié côté serveur). La déconnexion supprime le token côté navigateur (JWT sans état).
+
+**Comptes de démonstration :**
+
+| Identifiant | Mot de passe | Rôle |
+| ----------- | ------------ | ---- |
+| `admin` | `admin123` | Administrateur |
+| `mohammed` / `amine` / `yassine` | `1234` | Clients 1 / 2 / 3 |
+
+### Base de données
+
+- **Docker** : PostgreSQL 17, une base par service (`customer_db`, `ebank_db`, `auth_db`, créées par `docker/postgres/init.sql`). Les données sont conservées dans le volume `pgdata` ; les données de démo ne sont créées que si les tables sont vides.
+- **Sans Docker** : chaque service retombe automatiquement sur **H2 en mémoire** (`spring.datasource.url=${DB_URL:jdbc:h2:mem:...}`).
+- Interface web : `docker compose --profile tools up -d` puis **pgAdmin** sur http://localhost:5050 (`admin@ebank.ma` / `admin`).
 
 ---
 
@@ -129,15 +169,63 @@ Modèle LLM : par défaut **Ollama en local** (`granite4.1:8b`). Une configurati
 
 Le dossier `angular-front/` contient une application Angular 22 en _standalone components_.
 
-| Route           | Composant        | Description                                                                   |
-| --------------- | ---------------- | ----------------------------------------------------------------------------- |
-| `/accounts`     | `Accounts`       | Tableau des comptes, avec états _loading / error / success_ et bouton Refresh |
-| `/accounts/:id` | `AccountDetails` | Détail d'un compte et de son client                                           |
-| `/customers`    | `Customers`      | Liste des clients ; un clic sur un client affiche ses comptes                 |
-| `/chat`         | `Chat`           | Interface de chat avec l'assistant IA (`ebank-bot`)                           |
+| Route           | Rôle         | Description                                                                         |
+| --------------- | ------------ | ----------------------------------------------------------------------------------- |
+| `/login`        | public       | Connexion (comptes de démo pré-remplissables)                                       |
+| `/accounts`     | ADMIN        | Tableau de bord : indicateurs, tableau des comptes, dernières opérations            |
+| `/customers`    | ADMIN        | Clients, formulaire **Nouveau client** (fiche + identifiants), ouverture de compte  |
+| `/operations`   | ADMIN        | Toutes les opérations : indicateurs, filtres crédit / débit / virement, recherche   |
+| `/chat`         | ADMIN        | Assistant IA (`ebank-bot`)                                                          |
+| `/me`           | CLIENT       | Espace client : solde total, ses comptes, ses dernières opérations                  |
+| `/accounts/:id` | les deux     | Détail d'un compte + historique ; formulaire crédit / débit / virement pour le client titulaire (consultation pour l’admin) |
 
-- **Services** : `AccountService`, `CustomerService` et `ChatService`. Les URLs de la gateway sont définies dans `services/api.config.ts`.
-- **Gestion d'état** : chaque requête produit un `Observable<DataState<T>>` (`startWith(LOADING)` → `map(SUCCESS)` → `catchError(ERROR)`), affiché avec le pipe `async`.
+- **Authentification** : `AuthService` (token dans le `localStorage`), intercepteur qui ajoute `Authorization: Bearer …`, guards par rôle (`roleGuard('ADMIN')`), déconnexion automatique si le token expire.
+- **Services** : `AccountService`, `CustomerService`, `OperationService`, `ChatService`, `AuthService`. Les URLs de la gateway sont définies dans `services/api.config.ts`.
+- **Pages chargées à la demande** (`loadComponent`) : un client ne télécharge jamais le code des écrans d'administration.
+
+---
+
+## Lancer avec Docker (recommandé)
+
+Toute l'application (6 micro-services, PostgreSQL et le front) démarre avec **une seule commande**. Il suffit d'avoir [Docker Desktop](https://www.docker.com/products/docker-desktop/) ; ni Java, ni Maven, ni Node ne sont nécessaires sur la machine.
+
+```bash
+cp .env.example .env          # sous Windows : copy .env.example .env
+docker compose up -d --build
+```
+
+Le premier build prend quelques minutes, le temps de télécharger les dépendances Maven et npm. Les builds suivants utilisent le cache.
+
+| Service | URL |
+|---------|-----|
+| **Front Angular** | http://localhost:8080 (`admin` / `admin123` ou `amine` / `1234`) |
+| Gateway | http://localhost:9999 |
+| Eureka | http://localhost:8761 |
+| PostgreSQL | `localhost:5432` (`ebank` / `ebank`) |
+| customer-service / ebank-service / auth-service / ebank-bot | ports 8082 / 8083 / 8084 / 8050 |
+
+**Fonctionnement :**
+- Chaque service a un `Dockerfile` en plusieurs étapes : build Maven, puis image légère `eclipse-temurin:21-jre-alpine`, lancée avec un utilisateur non-root.
+- Le front est compilé avec Node puis servi par **nginx**. nginx relaie `/api/*` vers la gateway : le navigateur ne parle qu'à une seule origine, il n'y a donc pas de CORS ni d'URL `localhost` en dur.
+- Le code ne change pas : `docker-compose.yml` surcharge la configuration avec des variables d'environnement. L'URL d'Eureka, les URLs des serveurs MCP et l'URL d'Ollama pointent vers les noms des conteneurs.
+- Des **healthchecks** (`/actuator/health`) imposent l'ordre de démarrage : Eureka, puis customer-service, ebank-service, ebank-bot et la gateway, puis le front.
+
+**LLM (Ollama) :** par défaut, le bot utilise l'Ollama installé sur ta machine (`host.docker.internal:11434`). Pour faire tourner Ollama dans Docker :
+```bash
+docker compose --profile ollama up -d
+docker compose exec ollama ollama pull granite4.1:8b
+# puis dans .env : OLLAMA_BASE_URL=http://ollama:11434  et  docker compose up -d ebank-bot
+```
+
+**Bots Telegram / Discord :** renseigne `TELEGRAM_TOKEN`, `DISCORD_TOKEN` et `BOT_PROFILES=discord` dans `.env`, puis lance `docker compose up -d ebank-bot`.
+
+**Commandes utiles :**
+```bash
+docker compose ps                    # état et santé des conteneurs
+docker compose logs -f ebank-bot     # logs d'un service
+docker compose up -d --build ebank-service   # reconstruire un seul service
+docker compose down                  # tout arrêter
+```
 
 ---
 
@@ -161,8 +249,9 @@ Chaque service est un projet Maven indépendant. Ouvre un terminal par service :
 cd discovery-service; .\mvnw.cmd spring-boot:run   # 1. Eureka         :8761
 cd customer-service;  .\mvnw.cmd spring-boot:run   # 2. Clients        :8082
 cd ebank-service;     .\mvnw.cmd spring-boot:run   # 3. Comptes        :8083
-cd ebank-bot;         .\mvnw.cmd spring-boot:run   # 4. Chatbot IA     :8050
-cd gateway-service;   .\mvnw.cmd spring-boot:run   # 5. Gateway        :9999
+cd auth-service;      .\mvnw.cmd spring-boot:run   # 4. Authentification :8084
+cd ebank-bot;         .\mvnw.cmd spring-boot:run   # 5. Chatbot IA     :8050
+cd gateway-service;   .\mvnw.cmd spring-boot:run   # 6. Gateway        :9999
 ```
 
 Pour activer les bots Telegram et Discord :

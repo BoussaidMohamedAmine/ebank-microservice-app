@@ -1,0 +1,199 @@
+# E-Bank — lancement complet : docker compose up -d --build
+# Front : http://localhost:8080   ·   Gateway : http://localhost:9999   ·   Eureka : http://localhost:8761
+# Comptes de démo : admin / admin123 (administrateur) · amine / 1234 (client)
+
+name: ebank
+
+x-spring-service: &spring-service
+  restart: unless-stopped
+  networks: [ebank]
+  environment: &spring-env
+    # Lu par eureka.client.service-url.defaultZone=${EUREKA_URL:...} dans application.properties
+    # (la forme EUREKA_CLIENT_SERVICEURL_DEFAULTZONE ne marche pas : la clé devient "defaultzone" en minuscules)
+    EUREKA_URL: http://discovery-service:8761/eureka/
+    # Chaque service s'enregistre avec l'IP de son conteneur (voir ENTRYPOINT des Dockerfiles)
+    EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+    JAVA_OPTS: -XX:MaxRAMPercentage=75.0
+    # Secret partagé : auth-service signe les tokens, les autres services les vérifient
+    JWT_SECRET: ${JWT_SECRET:-ebank-dev-secret-change-me-0123456789abcdef}
+    DB_USER: ${DB_USER:-ebank}
+    DB_PASSWORD: ${DB_PASSWORD:-ebank}
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 30
+  start_period: 30s
+
+services:
+  # ---------------------------------------------------------------- Base de données
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    networks: [ebank]
+    environment:
+      POSTGRES_USER: ${DB_USER:-ebank}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-ebank}
+      POSTGRES_DB: postgres
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Crée customer_db, ebank_db et auth_db au premier démarrage
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ebank} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ---------------------------------------------------------------- Infrastructure
+  discovery-service:
+    <<: *spring-service
+    build: ./discovery-service
+    image: ebank/discovery-service
+    ports: ["8761:8761"]
+    environment:
+      JAVA_OPTS: -XX:MaxRAMPercentage=75.0
+    mem_limit: 512m
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health | grep -q UP"]
+
+  gateway-service:
+    <<: *spring-service
+    build: ./gateway-service
+    image: ebank/gateway-service
+    ports: ["9999:9999"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: gateway-service
+    mem_limit: 512m
+    depends_on:
+      discovery-service: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9999/actuator/health | grep -q UP"]
+
+  # ---------------------------------------------------------------- Services métier
+  auth-service:
+    <<: *spring-service
+    build: ./auth-service
+    image: ebank/auth-service
+    ports: ["8084:8084"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: auth-service
+      DB_URL: jdbc:postgresql://postgres:5432/auth_db
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health | grep -q UP"]
+
+  customer-service:
+    <<: *spring-service
+    build: ./customer-service
+    image: ebank/customer-service
+    ports: ["8082:8082"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: customer-service
+      DB_URL: jdbc:postgresql://postgres:5432/customer_db
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health | grep -q UP"]
+
+  ebank-service:
+    <<: *spring-service
+    build: ./ebank-service
+    image: ebank/ebank-service
+    ports: ["8083:8083"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: ebank-service
+      DB_URL: jdbc:postgresql://postgres:5432/ebank_db
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+      customer-service: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health | grep -q UP"]
+
+  ebank-bot:
+    <<: *spring-service
+    build: ./ebank-bot
+    image: ebank/ebank-bot
+    ports: ["8050:8050"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: ebank-bot
+      # Outils MCP : les micro-services sont joints par leur nom de conteneur
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_CUSTOMER_URL: http://customer-service:8082
+      SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_ACCOUNT_URL: http://ebank-service:8083
+      # LLM : Ollama de la machine hôte par défaut (voir .env)
+      SPRING_AI_OLLAMA_BASEURL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      SPRING_AI_OLLAMA_CHAT_MODEL: ${OLLAMA_MODEL:-granite4.1:8b}
+      # Bots optionnels : laisser vide pour les désactiver
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      SPRING_PROFILES_ACTIVE: ${BOT_PROFILES:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 768m
+    depends_on:
+      customer-service: { condition: service_healthy }
+      ebank-service: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8050/actuator/health | grep -q UP"]
+
+  # ---------------------------------------------------------------- Front-end
+  angular-front:
+    build: ./angular-front
+    image: ebank/angular-front
+    restart: unless-stopped
+    networks: [ebank]
+    ports: ["8080:80"]
+    depends_on:
+      gateway-service: { condition: service_healthy }
+
+  # ---------------------------------------------------------------- Optionnels
+  # Ollama dans un conteneur : docker compose --profile ollama up -d
+  # puis OLLAMA_BASE_URL=http://ollama:11434 dans .env
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [ollama]
+    restart: unless-stopped
+    networks: [ebank]
+    ports: ["11434:11434"]
+    volumes:
+      - ollama-data:/root/.ollama
+
+  # Interface web pour explorer PostgreSQL : docker compose --profile tools up -d
+  # http://localhost:5050  (admin@ebank.ma / admin) puis serveur "postgres", utilisateur ebank
+  pgadmin:
+    image: dpage/pgadmin4:8
+    profiles: [tools]
+    restart: unless-stopped
+    networks: [ebank]
+    ports: ["5050:80"]
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@ebank.ma
+      PGADMIN_DEFAULT_PASSWORD: admin
+    depends_on:
+      postgres: { condition: service_healthy }
+
+networks:
+  ebank:
+
+volumes:
+  pgdata:
+  ollama-data:

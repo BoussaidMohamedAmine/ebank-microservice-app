@@ -1,88 +1,200 @@
-<div class="container p-3">
-  <div class="row g-3">
-    <div class="col-md-6">
-      <div class="card">
-        <div class="card-header"><i class="bi bi-people"></i> Customers</div>
-        <div class="card-body">
-          @if (customers$ | async; as state) {
-            @switch (state.status) {
-              @case (RequestStatus.LOADING) {
-                <div class="text-center p-3"><div class="spinner-border text-primary"></div></div>
-              }
-              @case (RequestStatus.ERROR) {
-                <div class="alert alert-danger">{{ state.errorMessage }}</div>
-              }
-              @case (RequestStatus.SUCCESS) {
-                <table class="table table-hover">
-                  <thead>
-                    <tr><th>ID</th><th>Name</th><th>Email</th><th></th></tr>
-                  </thead>
-                  <tbody>
-                    @for (c of state.data; track c.id) {
-                      <tr [class.table-active]="c.id === selectedCustomer?.id">
-                        <td>{{ c.id }}</td>
-                        <td>{{ c.name }}</td>
-                        <td>{{ c.email }}</td>
-                        <td>
-                          <button class="btn btn-sm btn-outline-primary" (click)="selectCustomer(c)">
-                            Accounts
-                          </button>
-                        </td>
-                      </tr>
-                    } @empty {
-                      <tr><td colspan="4" class="text-center">No customers</td></tr>
-                    }
-                  </tbody>
-                </table>
-              }
-            }
-          }
-        </div>
-      </div>
+<div class="page">
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Banque</p>
+      <h1 class="page-title">Clients</h1>
+      <p class="page-subtitle">{{ rows().length }} clients · sélectionnez-en un pour voir ses comptes.</p>
     </div>
+    <div class="head-actions">
+      <div class="input-wrap search">
+        <i class="bi bi-search"></i>
+        <input class="input" placeholder="Rechercher un client…" [value]="search()" (input)="search.set($any($event.target).value)" />
+      </div>
+      <button class="btn btn-primary" (click)="openCreate()"><i class="bi bi-person-plus"></i> Nouveau client</button>
+    </div>
+  </header>
 
-    <div class="col-md-6">
-      <div class="card">
-        <div class="card-header">
-          <i class="bi bi-wallet2"></i>
-          Accounts {{ selectedCustomer ? 'of ' + selectedCustomer.name : '' }}
-        </div>
-        <div class="card-body">
-          @if (!accounts$) {
-            <p class="text-muted">Select a customer to see their accounts.</p>
-          } @else {
-            @if (accounts$ | async; as state) {
-              @switch (state.status) {
-                @case (RequestStatus.LOADING) {
-                  <div class="text-center p-3"><div class="spinner-border text-primary"></div></div>
-                }
-                @case (RequestStatus.ERROR) {
-                  <div class="alert alert-danger">{{ state.errorMessage }}</div>
-                }
-                @case (RequestStatus.SUCCESS) {
-                  <table class="table">
-                    <thead>
-                      <tr><th>ID</th><th>Balance</th><th>Type</th><th>Date</th></tr>
-                    </thead>
-                    <tbody>
-                      @for (acc of state.data; track acc.id) {
-                        <tr>
-                          <td><a [routerLink]="['/accounts', acc.id]">{{ acc.id }}</a></td>
-                          <td>{{ acc.balance | currency: 'MAD' }}</td>
-                          <td>{{ acc.type }}</td>
-                          <td>{{ acc.createdAt | date: 'dd/MM/yyyy' }}</td>
-                        </tr>
-                      } @empty {
-                        <tr><td colspan="4" class="text-center">No accounts</td></tr>
-                      }
-                    </tbody>
-                  </table>
-                }
-              }
-            }
+  @if (notice()) {
+    <div class="alert alert-success notice" role="status">
+      <i class="bi bi-check-circle"></i> <span>{{ notice() }}</span>
+      <button class="btn btn-icon btn-ghost close-notice" (click)="notice.set('')" aria-label="Fermer"><i class="bi bi-x"></i></button>
+    </div>
+  }
+
+  @switch (status()) {
+    @case (RequestStatus.LOADING) {
+      <div class="grid">
+        @for (i of [1, 2, 3]; track i) {
+          <div class="card skeleton-card"><span class="skeleton" style="height: 100%"></span></div>
+        }
+      </div>
+    }
+    @case (RequestStatus.ERROR) {
+      <div class="card state error">
+        <span class="state-icon"><i class="bi bi-wifi-off"></i></span>
+        <span class="state-title">Chargement impossible</span>
+        <span>{{ errorMessage() }}</span>
+        <button class="btn btn-ghost btn-sm" (click)="load()">Réessayer</button>
+      </div>
+    }
+    @case (RequestStatus.SUCCESS) {
+      <div class="layout" [class.with-panel]="selected()">
+        <div class="grid">
+          @for (c of filtered(); track c.id) {
+            <button class="card customer" [class.active]="c.id === selectedId()" (click)="select(c)">
+              <span class="customer-banner"></span>
+              <span class="customer-body">
+                <app-avatar [name]="c.name" [size]="60" />
+                <span class="customer-name">{{ c.name }}</span>
+                <span class="person-sub">{{ c.email }}</span>
+                <span class="customer-stats">
+                  <span>
+                    <span class="stat-value">{{ c.accounts.length }}</span>
+                    <span class="stat-label">Comptes</span>
+                  </span>
+                  <span>
+                    <span class="stat-value">{{ c.total | number: '1.0-0' }}</span>
+                    <span class="stat-label">MAD au total</span>
+                  </span>
+                </span>
+              </span>
+            </button>
+          } @empty {
+            <div class="card state">
+              <span class="state-icon"><i class="bi bi-person-x"></i></span>
+              <span class="state-title">Aucun client trouvé</span>
+            </div>
           }
         </div>
+
+        @if (selected(); as c) {
+          <aside class="card panel">
+            <div class="panel-head">
+              <div class="person">
+                <app-avatar [name]="c.name" [size]="44" />
+                <div>
+                  <div class="person-name">{{ c.name }}</div>
+                  <div class="person-sub">{{ c.email }}</div>
+                </div>
+              </div>
+              <button class="btn btn-ghost btn-icon" (click)="close()" aria-label="Fermer"><i class="bi bi-x-lg"></i></button>
+            </div>
+
+            <div class="panel-total">
+              <span class="stat-label">Solde total</span>
+              <span class="panel-total-value">{{ c.total | number: '1.2-2' }} <small>MAD</small></span>
+              <span class="stat-label">{{ c.accounts.length }} comptes</span>
+            </div>
+
+            <ul class="acc-list">
+              @for (a of c.accounts; track a.id) {
+                <li>
+                  <a [routerLink]="['/accounts', a.id]">
+                    <span class="acc-icon"><i class="bi bi-credit-card"></i></span>
+                    <span class="acc-main">
+                      <span [class]="pill(a.type)">{{ label(a.type) }}</span>
+                      <span class="person-sub">Ouvert le {{ a.createdAt | date: 'dd/MM/yyyy' }}</span>
+                    </span>
+                    <span class="money">{{ a.balance | number: '1.2-2' }}<span class="cur">MAD</span></span>
+                    <i class="bi bi-chevron-right chev"></i>
+                  </a>
+                </li>
+              } @empty {
+                <li class="acc-empty">Ce client n'a aucun compte.</li>
+              }
+            </ul>
+
+            <div class="open-account">
+              @if (!showOpenAccount()) {
+                <button class="btn btn-ghost full" (click)="toggleOpenAccount()"><i class="bi bi-plus-lg"></i> Ouvrir un compte</button>
+              } @else {
+                <form class="oa-form" (ngSubmit)="openAccount(c)">
+                  <span class="section-label">Nouveau compte</span>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="oa-type">Type</label>
+                      <select id="oa-type" name="type" class="input" [(ngModel)]="newAccount.type">
+                        <option value="CURRENT-ACCOUNT">Courant</option>
+                        <option value="SAVING-ACCOUNT">Épargne</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="oa-balance">Solde initial (MAD)</label>
+                      <input id="oa-balance" name="balance" type="number" min="0" step="0.01" class="input" [(ngModel)]="newAccount.balance" />
+                    </div>
+                  </div>
+                  @if (accountError()) {
+                    <div class="alert alert-error"><i class="bi bi-exclamation-circle"></i> {{ accountError() }}</div>
+                  }
+                  <div class="oa-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" (click)="toggleOpenAccount()">Annuler</button>
+                    <button type="submit" class="btn btn-primary btn-sm" [disabled]="openingAccount()">
+                      @if (openingAccount()) { <span class="spin"></span> } Ouvrir le compte
+                    </button>
+                  </div>
+                </form>
+              }
+            </div>
+          </aside>
+        }
       </div>
-    </div>
-  </div>
+    }
+  }
 </div>
+
+<!-- Fenêtre « Nouveau client » -->
+@if (showCreate()) {
+  <div class="modal-backdrop" (click)="showCreate.set(false)">
+    <form class="modal" (click)="$event.stopPropagation()" (ngSubmit)="createCustomer()" role="dialog" aria-labelledby="create-title">
+      <div class="modal-head">
+        <span class="modal-title" id="create-title">Nouveau client</span>
+        <button type="button" class="btn btn-ghost btn-icon" (click)="showCreate.set(false)" aria-label="Fermer"><i class="bi bi-x-lg"></i></button>
+      </div>
+
+      <div class="modal-body">
+        <span class="section-label">Fiche client</span>
+        <div class="form-grid">
+          <div class="field full">
+            <label for="c-name">Nom complet</label>
+            <input id="c-name" name="name" class="input" [ngModel]="form.name" (ngModelChange)="onNameChange($event)" placeholder="ex. Sara Benali" required />
+          </div>
+          <div class="field full">
+            <label for="c-email">E-mail</label>
+            <input id="c-email" name="email" type="email" class="input" [(ngModel)]="form.email" placeholder="sara@exemple.ma" required />
+          </div>
+        </div>
+
+        <label class="check">
+          <input type="checkbox" name="createAccess" [(ngModel)]="form.createAccess" />
+          Créer un accès à l'espace client (identifiant + mot de passe)
+        </label>
+
+        @if (form.createAccess) {
+          <span class="section-label">Accès à l'espace client</span>
+          <div class="form-grid">
+            <div class="field">
+              <label for="c-username">Identifiant</label>
+              <input id="c-username" name="username" class="input" autocomplete="off" [ngModel]="form.username" (ngModelChange)="onUsernameChange($event)" />
+            </div>
+            <div class="field">
+              <label for="c-password">Mot de passe</label>
+              <input id="c-password" name="password" type="text" class="input" autocomplete="new-password" [(ngModel)]="form.password" placeholder="4 caractères min." />
+            </div>
+          </div>
+          <p class="hint">Communiquez ces identifiants au client : il pourra consulter ses comptes et ses opérations.</p>
+        }
+
+        @if (createError()) {
+          <div class="alert alert-error" role="alert"><i class="bi bi-exclamation-circle"></i> {{ createError() }}</div>
+        }
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" (click)="showCreate.set(false)">Annuler</button>
+        <button type="submit" class="btn btn-primary" [disabled]="creating()">
+          @if (creating()) { <span class="spin"></span> Création… } @else { <i class="bi bi-check2"></i> Créer le client }
+        </button>
+      </div>
+    </form>
+  </div>
+}

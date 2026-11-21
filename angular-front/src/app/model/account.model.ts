@@ -35,3 +35,40 @@ export interface ChatMessage {
   from: 'user' | 'bot';
   content: string;
 }
+
+// ---------------------------------------------------------------------------
+// Opérations (crédit / débit / virement)
+// ---------------------------------------------------------------------------
+export type OperationType = 'CREDIT' | 'DEBIT';
+
+export interface Operation {
+  id: number;
+  date: string;
+  amount: number;
+  type: OperationType;
+  description?: string;
+  accountId: string;
+  balanceAfter?: number;
+  /** Pour un virement : l'autre compte */
+  relatedAccountId?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Authentification
+// ---------------------------------------------------------------------------
+export type Role = 'ADMIN' | 'CLIENT';
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  role: Role;
+  customerId?: number | null;
+  fullName?: string;
+}
+
+export interface LoginResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: AuthUser;
+}

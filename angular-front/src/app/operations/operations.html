@@ -1,0 +1,77 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Banque</p>
+      <h1 class="page-title">Opérations</h1>
+      <p class="page-subtitle">Historique des crédits, débits et virements de tous les comptes.</p>
+    </div>
+    <button class="btn btn-ghost" (click)="load()" [disabled]="status() === RequestStatus.LOADING">
+      <i class="bi bi-arrow-clockwise"></i> Actualiser
+    </button>
+  </header>
+
+  <section class="kpis">
+    <div class="card kpi">
+      <span class="kpi-icon green"><i class="bi bi-arrow-down-left"></i></span>
+      <span class="kpi-label">Total crédité</span>
+      <span class="kpi-value amount-credit">+{{ totals().credits | number: '1.0-0' }} <small>MAD</small></span>
+    </div>
+    <div class="card kpi">
+      <span class="kpi-icon red"><i class="bi bi-arrow-up-right"></i></span>
+      <span class="kpi-label">Total débité</span>
+      <span class="kpi-value amount-debit">−{{ totals().debits | number: '1.0-0' }} <small>MAD</small></span>
+    </div>
+    <div class="card kpi">
+      <span class="kpi-icon"><i class="bi bi-receipt"></i></span>
+      <span class="kpi-label">Opérations</span>
+      <span class="kpi-value">{{ totals().count }}</span>
+    </div>
+    <div class="card kpi">
+      <span class="kpi-icon"><i class="bi bi-calendar-check"></i></span>
+      <span class="kpi-label">Aujourd'hui</span>
+      <span class="kpi-value">{{ totals().today }}</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="toolbar">
+      <div class="segmented">
+        <button [class.active]="filter() === 'ALL'" (click)="filter.set('ALL')">Toutes <span class="count">{{ totals().count }}</span></button>
+        <button [class.active]="filter() === 'CREDIT'" (click)="filter.set('CREDIT')">Crédits</button>
+        <button [class.active]="filter() === 'DEBIT'" (click)="filter.set('DEBIT')">Débits</button>
+        <button [class.active]="filter() === 'TRANSFER'" (click)="filter.set('TRANSFER')">Virements <span class="count">{{ totals().transfers }}</span></button>
+      </div>
+      <div class="input-wrap search">
+        <i class="bi bi-search"></i>
+        <input class="input" placeholder="Rechercher un libellé, un client, un compte…" [value]="search()" (input)="search.set($any($event.target).value)" />
+      </div>
+    </div>
+
+    @switch (status()) {
+      @case (RequestStatus.LOADING) {
+        <div class="loading">
+          @for (i of [1, 2, 3, 4, 5]; track i) {
+            <span class="skeleton" style="height: 44px"></span>
+          }
+        </div>
+      }
+      @case (RequestStatus.ERROR) {
+        <div class="state error">
+          <span class="state-icon"><i class="bi bi-wifi-off"></i></span>
+          <span class="state-title">Chargement impossible</span>
+          <span>{{ errorMessage() }}</span>
+          <button class="btn btn-ghost btn-sm" (click)="load()">Réessayer</button>
+        </div>
+      }
+      @case (RequestStatus.SUCCESS) {
+        <app-operation-list
+          [operations]="filtered()"
+          [showAccount]="true"
+          [accounts]="accountInfo()"
+          emptyText="Aucune opération ne correspond à ces critères."
+        />
+        <div class="foot">{{ filtered().length }} sur {{ totals().count }} opérations</div>
+      }
+    }
+  </section>
+</div>

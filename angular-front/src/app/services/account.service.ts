@@ -20,6 +20,11 @@ export class AccountService {
     return this.http.get<Account[]>(`${EBANK_SERVICE_URL}/accounts/customer/${customerId}`);
   }
 
+  /** CLIENT : ses propres comptes */
+  getMyAccounts(): Observable<Account[]> {
+    return this.http.get<Account[]>(`${EBANK_SERVICE_URL}/me/accounts`);
+  }
+
   saveAccount(account: Account): Observable<Account> {
     return this.http.post<Account>(`${EBANK_SERVICE_URL}/accounts`, account);
   }

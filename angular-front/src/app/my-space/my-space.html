@@ -1,0 +1,81 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Mon espace</p>
+      <h1 class="page-title">{{ greeting }}, {{ auth.displayName() }}</h1>
+      <p class="page-subtitle">Voici la situation de vos comptes au {{ today | date: 'd MMMM yyyy' }}.</p>
+    </div>
+    <button class="btn btn-ghost" (click)="load()" [disabled]="status() === RequestStatus.LOADING">
+      <i class="bi bi-arrow-clockwise"></i> Actualiser
+    </button>
+  </header>
+
+  @switch (status()) {
+    @case (RequestStatus.LOADING) {
+      <div class="summary">
+        <div class="card skel"><span class="skeleton" style="height: 100%"></span></div>
+        <div class="card skel"><span class="skeleton" style="height: 100%"></span></div>
+      </div>
+    }
+    @case (RequestStatus.ERROR) {
+      <div class="card state error">
+        <span class="state-icon"><i class="bi bi-wifi-off"></i></span>
+        <span class="state-title">Chargement impossible</span>
+        <span>{{ errorMessage() }}</span>
+        <button class="btn btn-ghost btn-sm" (click)="load()">Réessayer</button>
+      </div>
+    }
+    @case (RequestStatus.SUCCESS) {
+      <section class="summary">
+        <div class="hero">
+          <span class="hero-label">Solde total</span>
+          <span class="hero-value">{{ total() | number: '1.2-2' }} <small>MAD</small></span>
+          <span class="hero-foot">{{ accounts().length }} compte(s)</span>
+        </div>
+        <div class="card month">
+          <span class="month-title">30 derniers jours</span>
+          <div class="month-row">
+            <span class="mi green"><i class="bi bi-arrow-down-left"></i></span>
+            <span class="month-label">Entrées</span>
+            <span class="month-value amount-credit">+{{ month().in | number: '1.2-2' }}</span>
+          </div>
+          <div class="month-row">
+            <span class="mi red"><i class="bi bi-arrow-up-right"></i></span>
+            <span class="month-label">Sorties</span>
+            <span class="month-value amount-debit">−{{ month().out | number: '1.2-2' }}</span>
+          </div>
+        </div>
+      </section>
+
+      <h2 class="section-title">Mes comptes</h2>
+      <p class="section-hint"><i class="bi bi-info-circle"></i> Ouvrez un compte pour faire un crédit, un débit ou un virement.</p>
+      <div class="accounts">
+        @for (a of accounts(); track a.id) {
+          <a class="acc" [class.current]="kind(a.type) === 'CURRENT'" [routerLink]="['/accounts', a.id]">
+            <span class="acc-top">
+              <span class="acc-type">{{ label(a.type) }}</span>
+              <i class="bi bi-chevron-right"></i>
+            </span>
+            <span class="acc-number">{{ mask(a.id) }}</span>
+            <span class="acc-balance">{{ a.balance | number: '1.2-2' }} <small>MAD</small></span>
+            <span class="acc-cta"><i class="bi bi-arrow-left-right"></i> Opérations</span>
+          </a>
+        } @empty {
+          <div class="card state">
+            <span class="state-icon"><i class="bi bi-wallet2"></i></span>
+            <span class="state-title">Aucun compte</span>
+            <span>Contactez votre conseiller pour ouvrir un compte.</span>
+          </div>
+        }
+      </div>
+
+      <section class="card">
+        <div class="card-header">
+          <span class="card-title"><i class="bi bi-clock-history"></i> Dernières opérations</span>
+          <span class="person-sub">{{ operations().length }} au total</span>
+        </div>
+        <app-operation-list [operations]="operations()" [showAccount]="true" [accounts]="accountInfo()" [limit]="15" />
+      </section>
+    }
+  }
+</div>

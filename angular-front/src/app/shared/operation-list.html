@@ -1,0 +1,50 @@
+@for (g of groups(); track g.key) {
+  <div class="day">
+    {{ dayLabel(g.date) ?? (g.date | date: 'EEEE d MMMM yyyy') }}
+  </div>
+  <ul class="ops">
+    @for (op of g.items; track op.id) {
+      @let credit = op.type === 'CREDIT';
+      <li class="op">
+        <span class="op-icon" [class.credit]="credit" [class.transfer]="op.relatedAccountId">
+          @if (op.relatedAccountId) {
+            <i class="bi bi-arrow-left-right"></i>
+          } @else {
+            <i class="bi" [class.bi-arrow-down-left]="credit" [class.bi-arrow-up-right]="!credit"></i>
+          }
+        </span>
+
+        <span class="op-main">
+          <span class="op-title">{{ op.description || (credit ? 'Crédit' : 'Débit') }}</span>
+          <span class="op-sub">
+            {{ op.date | date: 'HH:mm' }}
+            @if (showAccount()) {
+              · <a [routerLink]="['/accounts', op.accountId]" class="op-account">{{ accountLabel(op.accountId) }}</a>
+              @if (owner(op.accountId); as name) {
+                · {{ name }}
+              }
+            }
+            @if (op.relatedAccountId) {
+              · {{ credit ? 'depuis' : 'vers' }}
+              <a [routerLink]="['/accounts', op.relatedAccountId]" class="op-account">{{ accountLabel(op.relatedAccountId) }}</a>
+            }
+          </span>
+        </span>
+
+        <span class="op-amounts">
+          <span class="op-amount" [class.amount-credit]="credit" [class.amount-debit]="!credit">
+            {{ credit ? '+' : '−' }}{{ op.amount | number: '1.2-2' }} <small>MAD</small>
+          </span>
+          @if (showBalance() && op.balanceAfter != null) {
+            <span class="op-balance">Solde {{ op.balanceAfter | number: '1.2-2' }}</span>
+          }
+        </span>
+      </li>
+    }
+  </ul>
+} @empty {
+  <div class="empty">
+    <span class="empty-icon"><i class="bi bi-receipt"></i></span>
+    <span>{{ emptyText() }}</span>
+  </div>
+}

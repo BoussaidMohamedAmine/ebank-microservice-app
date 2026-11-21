@@ -1,34 +1,103 @@
-import { Component, inject } from '@angular/core';
-import { AsyncPipe, CurrencyPipe, DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
-import { BehaviorSubject, catchError, map, Observable, of, startWith, switchMap } from 'rxjs';
-import { AccountListState, RequestStatus } from '../model/account.model';
+import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { Router, RouterLink } from '@angular/router';
+import { catchError, forkJoin, of } from 'rxjs';
+import { Account, Customer, Operation, RequestStatus } from '../model/account.model';
 import { AccountService } from '../services/account.service';
+import { CustomerService } from '../services/customer.service';
+import { OperationService } from '../services/operation.service';
+import { Avatar } from '../shared/avatar';
+import { AccountInfo, OperationList } from '../shared/operation-list';
+import { AccountKind, accountKind, accountLabel, accountPill, errorMessage, maskId } from '../shared/account-type';
+
+type Filter = 'ALL' | AccountKind;
 
 @Component({
-  imports: [AsyncPipe, DatePipe, CurrencyPipe, RouterLink],
+  imports: [DatePipe, DecimalPipe, RouterLink, Avatar, OperationList],
   selector: 'app-accounts',
   styleUrl: './accounts.css',
   templateUrl: './accounts.html',
 })
-export class Accounts {
+export class Accounts implements OnInit {
   private accountService = inject(AccountService);
-  private refresh$ = new BehaviorSubject<void>(undefined);
-  protected readonly RequestStatus = RequestStatus;
+  private customerService = inject(CustomerService);
+  private router = inject(Router);
+  private operationService = inject(OperationService);
 
-  accounts$: Observable<AccountListState> = this.refresh$.pipe(
-    switchMap(() =>
-      this.accountService.getAccounts().pipe(
-        map((accounts) => ({ accounts, status: RequestStatus.SUCCESS })),
-        startWith({ status: RequestStatus.LOADING }),
-        catchError((error) =>
-          of({ status: RequestStatus.ERROR, errorMessage: error.message || error.statusText }),
-        ),
+  protected readonly RequestStatus = RequestStatus;
+  protected readonly label = accountLabel;
+  protected readonly pill = accountPill;
+
+  status = signal<RequestStatus>(RequestStatus.LOADING);
+  errorMessage = signal('');
+  accounts = signal<Account[]>([]);
+  customers = signal<Map<number, Customer>>(new Map());
+  recentOperations = signal<Operation[]>([]);
+
+  /** Libellé et titulaire de chaque compte, pour la carte « Dernières opérations » */
+  accountInfo = computed(
+    () =>
+      new Map<string, AccountInfo>(
+        this.accounts().map((a) => [a.id!, { label: `${accountLabel(a.type)} ${maskId(a.id)}`, owner: this.customerOf(a)?.name }]),
       ),
-    ),
   );
 
-  reload() {
-    this.refresh$.next();
+  filter = signal<Filter>('ALL');
+  search = signal('');
+
+  counts = computed(() => {
+    const list = this.accounts();
+    return {
+      ALL: list.length,
+      SAVING: list.filter((a) => accountKind(a.type) === 'SAVING').length,
+      CURRENT: list.filter((a) => accountKind(a.type) === 'CURRENT').length,
+    };
+  });
+
+  totalBalance = computed(() => this.accounts().reduce((sum, a) => sum + (a.balance ?? 0), 0));
+  averageBalance = computed(() => (this.accounts().length ? this.totalBalance() / this.accounts().length : 0));
+
+  filtered = computed(() => {
+    const f = this.filter();
+    const q = this.search().trim().toLowerCase();
+    return this.accounts().filter((a) => {
+      if (f !== 'ALL' && accountKind(a.type) !== f) return false;
+      if (!q) return true;
+      const c = this.customerOf(a);
+      return [a.id, c?.name, c?.email, a.type].some((v) => v?.toLowerCase().includes(q));
+    });
+  });
+
+  ngOnInit() {
+    this.load();
+  }
+
+  load() {
+    this.status.set(RequestStatus.LOADING);
+    forkJoin({
+      accounts: this.accountService.getAccounts(),
+      // Si customer-service ne répond pas, on affiche quand même les comptes
+      customers: this.customerService.getCustomers().pipe(catchError(() => of([] as Customer[]))),
+      operations: this.operationService.getAllOperations().pipe(catchError(() => of([] as Operation[]))),
+    }).subscribe({
+      next: ({ accounts, customers, operations }) => {
+        this.recentOperations.set(operations.slice(0, 6));
+        this.accounts.set(accounts);
+        this.customers.set(new Map(customers.map((c) => [c.id!, c])));
+        this.status.set(RequestStatus.SUCCESS);
+      },
+      error: (err) => {
+        this.errorMessage.set(errorMessage(err));
+        this.status.set(RequestStatus.ERROR);
+      },
+    });
+  }
+
+  customerOf(account: Account): Customer | undefined {
+    return account.customerId != null ? this.customers().get(account.customerId) : undefined;
+  }
+
+  open(account: Account) {
+    this.router.navigate(['/accounts', account.id]);
   }
 }

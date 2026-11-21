@@ -1,24 +1,45 @@
-<nav class="navbar navbar-expand navbar-dark bg-primary">
-  <div class="container-fluid">
-    <a class="navbar-brand" routerLink="/accounts"><i class="bi bi-bank2"></i> E-Bank</a>
-    <ul class="navbar-nav me-auto">
-      <li class="nav-item">
-        <a class="nav-link" routerLink="/accounts" routerLinkActive="active">
-          <i class="bi bi-credit-card"></i> Accounts
-        </a>
-      </li>
-      <li class="nav-item">
-        <a class="nav-link" routerLink="/customers" routerLinkActive="active">
-          <i class="bi bi-people"></i> Customers
-        </a>
-      </li>
-      <li class="nav-item">
-        <a class="nav-link" routerLink="/chat" routerLinkActive="active">
-          <i class="bi bi-robot"></i> Chatbot
-        </a>
-      </li>
-    </ul>
-  </div>
-</nav>
+@if (auth.isLoggedIn()) {
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" [routerLink]="auth.homeUrl()">
+        <span class="brand-logo"><i class="bi bi-bank2"></i></span>
+        <span class="brand-name">E-Bank</span>
+      </a>
 
-<router-outlet />
+      <nav class="nav">
+        <span class="nav-section">{{ auth.isAdmin() ? 'Administration' : 'Menu' }}</span>
+        @for (item of nav(); track item.path) {
+          <a class="nav-item" [routerLink]="item.path" routerLinkActive="active">
+            <i class="bi" [class]="item.icon"></i><span>{{ item.label }}</span>
+          </a>
+        }
+      </nav>
+
+      @if (auth.isAdmin()) {
+        <a class="promo" routerLink="/chat">
+          <span class="promo-orb"></span>
+          <span class="promo-title">Assistant IA</span>
+          <span class="promo-text">Posez vos questions sur les clients et les comptes.</span>
+          <span class="promo-cta">Ouvrir le chat <i class="bi bi-arrow-right"></i></span>
+        </a>
+      }
+
+      <div class="user">
+        <span class="user-avatar">{{ initials() }}</span>
+        <div class="user-info">
+          <span class="user-name">{{ auth.displayName() }}</span>
+          <span class="user-role">{{ auth.isAdmin() ? 'Administrateur' : 'Client' }}</span>
+        </div>
+        <button class="logout" type="button" (click)="auth.logout()" title="Se déconnecter" aria-label="Se déconnecter">
+          <i class="bi bi-box-arrow-right"></i>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <router-outlet />
+    </main>
+  </div>
+} @else {
+  <router-outlet />
+}

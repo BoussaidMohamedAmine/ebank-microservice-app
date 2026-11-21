@@ -1,40 +1,215 @@
-<div class="container p-3">
-  <a routerLink="/accounts" class="btn btn-sm btn-outline-secondary mb-3">
-    <i class="bi bi-arrow-left"></i> Back
-  </a>
-  @if (account$ | async; as state) {
-    @switch (state.status) {
-      @case (RequestStatus.LOADING) {
-        <div class="text-center p-3"><div class="spinner-border text-primary"></div></div>
-      }
-      @case (RequestStatus.ERROR) {
-        <div class="alert alert-danger">{{ state.errorMessage }}</div>
-      }
-      @case (RequestStatus.SUCCESS) {
-        <div class="row g-3">
-          <div class="col-md-6">
-            <div class="card h-100">
-              <div class="card-header"><i class="bi bi-credit-card"></i> Account</div>
-              <ul class="list-group list-group-flush">
-                <li class="list-group-item"><b>ID :</b> {{ state.data?.id }}</li>
-                <li class="list-group-item"><b>Balance :</b> {{ state.data?.balance | currency: 'MAD' }}</li>
-                <li class="list-group-item"><b>Type :</b> {{ state.data?.type }}</li>
-                <li class="list-group-item"><b>Created at :</b> {{ state.data?.createdAt | date: 'dd/MM/yyyy HH:mm' }}</li>
-              </ul>
-            </div>
-          </div>
-          <div class="col-md-6">
-            <div class="card h-100">
-              <div class="card-header"><i class="bi bi-person"></i> Customer</div>
-              <ul class="list-group list-group-flush">
-                <li class="list-group-item"><b>ID :</b> {{ state.data?.customer?.id }}</li>
-                <li class="list-group-item"><b>Name :</b> {{ state.data?.customer?.name }}</li>
-                <li class="list-group-item"><b>Email :</b> {{ state.data?.customer?.email }}</li>
-              </ul>
-            </div>
-          </div>
+<div class="page">
+  @if (auth.isAdmin()) {
+    <a routerLink="/accounts" class="back"><i class="bi bi-arrow-left"></i> Retour aux comptes</a>
+  } @else {
+    <a routerLink="/me" class="back"><i class="bi bi-arrow-left"></i> Retour à mon espace</a>
+  }
+
+  @switch (state().status) {
+    @case (RequestStatus.LOADING) {
+      <div class="layout">
+        <div class="card skeleton-card"><span class="skeleton" style="height: 100%"></span></div>
+        <div class="card skeleton-card"><span class="skeleton" style="height: 100%"></span></div>
+      </div>
+    }
+    @case (RequestStatus.ERROR) {
+      <div class="card state error">
+        <span class="state-icon"><i class="bi bi-exclamation-triangle"></i></span>
+        <span class="state-title">Compte inaccessible</span>
+        <span>{{ state().errorMessage }}</span>
+      </div>
+    }
+    @case (RequestStatus.SUCCESS) {
+      @let acc = state().data!;
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">Détail du compte</p>
+          <h1 class="page-title">Compte {{ label(acc.type) }}</h1>
+          <p class="page-subtitle">Ouvert le {{ acc.createdAt | date: "dd MMMM yyyy 'à' HH:mm" }}</p>
         </div>
-      }
+        <span [class]="pill(acc.type)">{{ label(acc.type) }}</span>
+      </header>
+
+      <div class="layout">
+        <div class="col">
+          <!-- Carte bancaire visuelle -->
+          <div class="bank-card" [class.green]="kind(acc.type) === 'CURRENT'">
+            <div class="bc-top">
+              <span class="bc-brand"><i class="bi bi-bank2"></i> E-Bank</span>
+              <span class="bc-type">{{ label(acc.type) }}</span>
+            </div>
+            <span class="bc-chip"></span>
+            <div class="bc-number">{{ maskedId() }}</div>
+            <div class="bc-bottom">
+              <div>
+                <span class="bc-label">Solde disponible</span>
+                <span class="bc-balance">{{ acc.balance | number: '1.2-2' }} <small>MAD</small></span>
+              </div>
+              <div class="bc-holder">
+                <span class="bc-label">Titulaire</span>
+                <span>{{ acc.customer?.name ?? '—' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- L'administrateur consulte uniquement -->
+          @if (auth.isAdmin()) {
+            <div class="alert alert-info">
+              <i class="bi bi-eye"></i>
+              <span>Consultation uniquement : les opérations (crédit, débit, virement) sont effectuées par le client titulaire depuis son espace.</span>
+            </div>
+          }
+
+          <!-- Nouvelle opération (client titulaire du compte) -->
+          @if (isOwner()) {
+            <section class="card">
+              <div class="card-header"><span class="card-title"><i class="bi bi-plus-circle"></i> Nouvelle opération</span></div>
+              <form class="op-form" (ngSubmit)="submit()">
+                <div class="modes">
+                  <button type="button" class="mode credit" [class.active]="mode() === 'CREDIT'" (click)="setMode('CREDIT')">
+                    <i class="bi bi-arrow-down-left"></i> Crédit
+                  </button>
+                  <button type="button" class="mode debit" [class.active]="mode() === 'DEBIT'" (click)="setMode('DEBIT')">
+                    <i class="bi bi-arrow-up-right"></i> Débit
+                  </button>
+                  <button type="button" class="mode transfer" [class.active]="mode() === 'TRANSFER'" (click)="setMode('TRANSFER')">
+                    <i class="bi bi-arrow-left-right"></i> Virement
+                  </button>
+                </div>
+
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="amount">Montant (MAD)</label>
+                    <input id="amount" name="amount" type="number" min="0.01" step="0.01" class="input amount" [(ngModel)]="amount" placeholder="0,00" required />
+                  </div>
+                  <div class="field">
+                    <label for="description">Libellé <span class="hint">(facultatif)</span></label>
+                    <input id="description" name="description" class="input" maxlength="255" [(ngModel)]="description"
+                      [placeholder]="mode() === 'CREDIT' ? 'ex. Versement espèces' : mode() === 'DEBIT' ? 'ex. Retrait guichet' : 'ex. Loyer'" />
+                  </div>
+                  @if (mode() === 'TRANSFER') {
+                    <div class="field full">
+                      <label for="target">Compte destinataire</label>
+                      <select id="target" name="target" class="input" [(ngModel)]="targetId" required>
+                        <option value="" disabled>Choisir un compte…</option>
+                        @if (targets().length) {
+                          <optgroup label="Mes autres comptes">
+                            @for (t of targets(); track t.id) {
+                              <option [value]="t.id">{{ t.label }}</option>
+                            }
+                          </optgroup>
+                        }
+                        <option value="OTHER">Autre bénéficiaire (saisir l'identifiant du compte)…</option>
+                      </select>
+                    </div>
+                    @if (targetId === 'OTHER') {
+                      <div class="field full">
+                        <label for="external">Identifiant du compte bénéficiaire</label>
+                        <input id="external" name="external" class="input mono-input" [(ngModel)]="externalId"
+                          placeholder="ex. 0ebf3d26-77d4-4ea1-9a2b-4b1e8f2ac3e9" autocomplete="off" />
+                        <span class="hint">Demandez au bénéficiaire l'identifiant de son compte (visible dans le détail de son compte).</span>
+                      </div>
+                    }
+                  }
+                </div>
+
+                @if (mode() !== 'CREDIT') {
+                  <p class="hint">Solde disponible : <strong>{{ acc.balance | number: '1.2-2' }} MAD</strong></p>
+                }
+                @if (formError()) {
+                  <div class="alert alert-error" role="alert"><i class="bi bi-exclamation-circle"></i> {{ formError() }}</div>
+                }
+                @if (formSuccess()) {
+                  <div class="alert alert-success" role="status"><i class="bi bi-check-circle"></i> {{ formSuccess() }}</div>
+                }
+
+                <button class="btn btn-primary" type="submit" [disabled]="submitting()">
+                  @if (submitting()) {
+                    <span class="spin"></span> Traitement…
+                  } @else {
+                    {{ mode() === 'CREDIT' ? 'Créditer le compte' : mode() === 'DEBIT' ? 'Débiter le compte' : 'Effectuer le virement' }}
+                  }
+                </button>
+              </form>
+            </section>
+          }
+
+          <!-- Historique -->
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title"><i class="bi bi-clock-history"></i> Opérations</span>
+              <span class="person-sub">{{ operations().length }}</span>
+            </div>
+            <app-operation-list [operations]="operations()" emptyText="Aucune opération sur ce compte." />
+          </section>
+        </div>
+
+        <div class="col">
+          <!-- Profil client -->
+          <section class="card profile">
+            <div class="profile-banner"></div>
+            <div class="profile-body">
+              <app-avatar [name]="acc.customer?.name" [size]="72" />
+              <h2 class="profile-name">{{ acc.customer?.name ?? 'Client inconnu' }}</h2>
+              <p class="person-sub">Client n°{{ acc.customerId }}</p>
+              <div class="profile-line"><i class="bi bi-envelope"></i> {{ acc.customer?.email ?? '—' }}</div>
+              @if (auth.isAdmin()) {
+                <a class="btn btn-ghost profile-btn" routerLink="/customers" [queryParams]="{ id: acc.customerId }">
+                  <i class="bi bi-person-lines-fill"></i> Voir la fiche client
+                </a>
+              }
+            </div>
+          </section>
+
+          <!-- Informations -->
+          <section class="card">
+            <div class="card-header"><span class="card-title"><i class="bi bi-info-circle"></i> Informations</span></div>
+            <dl class="info">
+              <div>
+                <dt>Identifiant</dt>
+                <dd class="id-row">
+                  <span class="mono">{{ acc.id }}</span>
+                  <button class="btn btn-ghost btn-icon" (click)="copyId()" aria-label="Copier l'identifiant">
+                    <i class="bi" [class.bi-check2]="copied()" [class.bi-copy]="!copied()"></i>
+                  </button>
+                </dd>
+              </div>
+              <div>
+                <dt>Type</dt>
+                <dd>{{ acc.type }}</dd>
+              </div>
+              <div>
+                <dt>Date de création</dt>
+                <dd>{{ acc.createdAt | date: 'dd/MM/yyyy HH:mm' }}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <!-- Autres comptes du client -->
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title"><i class="bi bi-wallet2"></i> {{ auth.isAdmin() ? 'Autres comptes du client' : 'Mes autres comptes' }}</span>
+              <span class="person-sub">{{ siblings().length }}</span>
+            </div>
+            <ul class="list">
+              @for (s of siblings(); track s.id) {
+                <li>
+                  <a [routerLink]="['/accounts', s.id]">
+                    <span class="list-icon"><i class="bi bi-credit-card"></i></span>
+                    <span class="list-main">
+                      <span class="list-title">{{ label(s.type) }}</span>
+                      <span class="mono">{{ mask(s.id) }}</span>
+                    </span>
+                    <span class="money">{{ s.balance | number: '1.2-2' }}<span class="cur">MAD</span></span>
+                  </a>
+                </li>
+              } @empty {
+                <li class="list-empty">Aucun autre compte.</li>
+              }
+            </ul>
+          </section>
+        </div>
+      </div>
     }
   }
 </div>

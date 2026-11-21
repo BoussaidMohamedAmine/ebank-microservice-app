@@ -1,56 +1,180 @@
-<div class="container p-3">
-  <div class="card">
-    <div class="card-header d-flex justify-content-between align-items-center">
-      <span><i class="bi bi-bank"></i> Bank Accounts</span>
-      <button class="btn btn-sm btn-outline-primary" (click)="reload()">
-        <i class="bi bi-arrow-clockwise"></i> Refresh
-      </button>
+<div class="page">
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Banque</p>
+      <h1 class="page-title">Comptes bancaires</h1>
+      <p class="page-subtitle">Vue d'ensemble des comptes de tous les clients.</p>
     </div>
-    <div class="card-body">
-      @if (accounts$ | async; as state) {
-        @switch (state.status) {
-          @case (RequestStatus.LOADING) {
-            <div class="text-center p-3">
-              <div class="spinner-border text-primary" role="status"></div>
-            </div>
-          }
-          @case (RequestStatus.ERROR) {
-            <div class="alert alert-danger">{{ state.errorMessage }}</div>
-          }
-          @case (RequestStatus.SUCCESS) {
-            <table class="table table-striped table-hover">
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Balance</th>
-                  <th>Date</th>
-                  <th>Type</th>
-                  <th>CustomerId</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (acc of state.accounts; track acc.id) {
-                  <tr>
-                    <td>{{ acc.id }}</td>
-                    <td>{{ acc.balance | currency: 'MAD' }}</td>
-                    <td>{{ acc.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
-                    <td><span class="badge bg-info">{{ acc.type }}</span></td>
-                    <td>{{ acc.customerId }}</td>
-                    <td>
-                      <a class="btn btn-sm btn-outline-info" [routerLink]="['/accounts', acc.id]">
-                        <i class="bi bi-eye"></i>
-                      </a>
-                    </td>
-                  </tr>
-                } @empty {
-                  <tr><td colspan="6" class="text-center">No accounts</td></tr>
-                }
-              </tbody>
-            </table>
-          }
-        }
+    <button class="btn btn-ghost" (click)="load()" [disabled]="status() === RequestStatus.LOADING">
+      <i class="bi bi-arrow-clockwise"></i> Actualiser
+    </button>
+  </header>
+
+  <!-- Indicateurs -->
+  <section class="kpis">
+    <div class="kpi card kpi-hero">
+      <span class="kpi-label">Solde total</span>
+      @if (status() === RequestStatus.LOADING) {
+        <span class="skeleton" style="width: 60%; height: 28px"></span>
+      } @else {
+        <span class="kpi-value">{{ totalBalance() | number: '1.2-2' }} <small>MAD</small></span>
       }
+      <span class="kpi-foot">Sur l'ensemble des comptes</span>
     </div>
-  </div>
+    <div class="kpi card">
+      <span class="kpi-icon"><i class="bi bi-wallet2"></i></span>
+      <span class="kpi-label">Comptes</span>
+      <span class="kpi-value">{{ counts().ALL }}</span>
+    </div>
+    <div class="kpi card">
+      <span class="kpi-icon"><i class="bi bi-piggy-bank"></i></span>
+      <span class="kpi-label">Épargne</span>
+      <span class="kpi-value">{{ counts().SAVING }}</span>
+    </div>
+    <div class="kpi card">
+      <span class="kpi-icon green"><i class="bi bi-credit-card-2-front"></i></span>
+      <span class="kpi-label">Courant</span>
+      <span class="kpi-value">{{ counts().CURRENT }}</span>
+    </div>
+    <div class="kpi card">
+      <span class="kpi-icon orange"><i class="bi bi-graph-up-arrow"></i></span>
+      <span class="kpi-label">Solde moyen</span>
+      <span class="kpi-value">{{ averageBalance() | number: '1.0-0' }} <small>MAD</small></span>
+    </div>
+  </section>
+
+  <!-- Tableau -->
+  <section class="card">
+    <div class="toolbar">
+      <div class="segmented" role="tablist">
+        <button [class.active]="filter() === 'ALL'" (click)="filter.set('ALL')">
+          Tous <span class="count">{{ counts().ALL }}</span>
+        </button>
+        <button [class.active]="filter() === 'SAVING'" (click)="filter.set('SAVING')">
+          Épargne <span class="count">{{ counts().SAVING }}</span>
+        </button>
+        <button [class.active]="filter() === 'CURRENT'" (click)="filter.set('CURRENT')">
+          Courant <span class="count">{{ counts().CURRENT }}</span>
+        </button>
+      </div>
+      <div class="input-wrap search">
+        <i class="bi bi-search"></i>
+        <input
+          class="input"
+          placeholder="Rechercher un compte, un client…"
+          [value]="search()"
+          (input)="search.set($any($event.target).value)"
+        />
+      </div>
+    </div>
+
+    @switch (status()) {
+      @case (RequestStatus.LOADING) {
+        <div class="table-wrap">
+          <table class="table">
+            <tbody>
+              @for (i of [1, 2, 3, 4, 5]; track i) {
+                <tr>
+                  <td><span class="skeleton" style="width: 220px"></span></td>
+                  <td><span class="skeleton" style="width: 140px"></span></td>
+                  <td><span class="skeleton" style="width: 70px"></span></td>
+                  <td><span class="skeleton" style="width: 100px; margin-left: auto"></span></td>
+                  <td><span class="skeleton" style="width: 90px"></span></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+      @case (RequestStatus.ERROR) {
+        <div class="state error">
+          <span class="state-icon"><i class="bi bi-wifi-off"></i></span>
+          <span class="state-title">Chargement impossible</span>
+          <span>{{ errorMessage() }}</span>
+          <button class="btn btn-ghost btn-sm" (click)="load()">Réessayer</button>
+        </div>
+      }
+      @case (RequestStatus.SUCCESS) {
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Compte</th>
+                <th>Client</th>
+                <th>Type</th>
+                <th class="num">Solde</th>
+                <th>Créé le</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (acc of filtered(); track acc.id) {
+                @let c = customerOf(acc);
+                <tr class="row" (click)="open(acc)">
+                  <td>
+                    <div class="account-cell">
+                      <span class="account-icon"><i class="bi bi-credit-card"></i></span>
+                      <span class="mono" [title]="acc.id">{{ acc.id?.slice(0, 8) }}…{{ acc.id?.slice(-4) }}</span>
+                    </div>
+                  </td>
+                  <td (click)="$event.stopPropagation()">
+                    <div class="hovercard-host" tabindex="0">
+                      <div class="person">
+                        <app-avatar [name]="c?.name ?? 'Client ' + acc.customerId" [size]="32" />
+                        <div>
+                          <div class="person-name">{{ c?.name ?? 'Client #' + acc.customerId }}</div>
+                          <div class="person-sub">{{ c?.email ?? '—' }}</div>
+                        </div>
+                      </div>
+                      <div class="hovercard">
+                        <div class="hovercard-banner"></div>
+                        <div class="hovercard-body">
+                          <app-avatar [name]="c?.name ?? 'Client ' + acc.customerId" [size]="56" />
+                          <div class="person-name hc-name">{{ c?.name ?? 'Client #' + acc.customerId }}</div>
+                          <div class="person-sub">Client n°{{ acc.customerId }}</div>
+                          <div class="hc-line"><i class="bi bi-envelope"></i> {{ c?.email ?? '—' }}</div>
+                          <a class="btn btn-ghost btn-sm hc-btn" [routerLink]="['/customers']" [queryParams]="{ id: acc.customerId }">
+                            Voir ses comptes
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                  <td><span [class]="pill(acc.type)">{{ label(acc.type) }}</span></td>
+                  <td class="num money">{{ acc.balance | number: '1.2-2' }}<span class="cur">MAD</span></td>
+                  <td class="muted">{{ acc.createdAt | date: 'dd MMM yyyy, HH:mm' }}</td>
+                  <td class="num">
+                    <a class="btn btn-ghost btn-icon" [routerLink]="['/accounts', acc.id]" (click)="$event.stopPropagation()" aria-label="Détails">
+                      <i class="bi bi-chevron-right"></i>
+                    </a>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="6">
+                    <div class="state">
+                      <span class="state-icon"><i class="bi bi-search"></i></span>
+                      <span class="state-title">Aucun compte trouvé</span>
+                      <span>Modifiez la recherche ou le filtre.</span>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <div class="table-foot">{{ filtered().length }} sur {{ counts().ALL }} comptes</div>
+      }
+    }
+  </section>
+
+  @if (status() === RequestStatus.SUCCESS) {
+    <section class="card recent">
+      <div class="card-header">
+        <span class="card-title"><i class="bi bi-clock-history"></i> Dernières opérations</span>
+        <a class="btn btn-ghost btn-sm" routerLink="/operations">Tout voir <i class="bi bi-arrow-right"></i></a>
+      </div>
+      <app-operation-list [operations]="recentOperations()" [showAccount]="true" [accounts]="accountInfo()" [showBalance]="false" />
+    </section>
+  }
 </div>

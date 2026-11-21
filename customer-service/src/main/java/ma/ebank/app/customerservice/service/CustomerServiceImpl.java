@@ -1,6 +1,7 @@
 package ma.ebank.app.customerservice.service;
 
-import jdk.jfr.Threshold;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import ma.ebank.app.customerservice.entities.Customer;
 import ma.ebank.app.customerservice.repository.CustomerRepository;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -29,7 +30,7 @@ public class CustomerServiceImpl implements CustomerService {
     @McpTool(description = "Find customer by id ")
     public Customer getCustomerById(@McpToolParam(description = "the customer id") Long id) {
         return this.customerRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Customer not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Client introuvable : " + id));
     }
 
     @Override

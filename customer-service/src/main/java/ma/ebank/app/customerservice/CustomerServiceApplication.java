@@ -20,6 +20,8 @@ public class CustomerServiceApplication {
     @Bean
     CommandLineRunner commandLineRunner(CustomerService customerService) {
         return args -> {
+            // Données de démo uniquement si la base est vide (PostgreSQL conserve les données)
+            if (!customerService.getAllCustomers().isEmpty()) return;
             List<String> names = List.of("Mohammed","Amine","Yassine");
             names.forEach(name -> {
                 customerService.saveCustomer(Customer.builder()

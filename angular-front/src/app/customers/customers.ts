@@ -6,7 +6,6 @@ import { catchError, forkJoin, of } from 'rxjs';
 import { Account, Customer, RequestStatus } from '../model/account.model';
 import { CustomerService } from '../services/customer.service';
 import { AccountService } from '../services/account.service';
-import { AuthService } from '../services/auth.service';
 import { Avatar } from '../shared/avatar';
 import { accountLabel, accountPill, errorMessage } from '../shared/account-type';
 
@@ -25,7 +24,6 @@ export class Customers implements OnInit {
   private customerService = inject(CustomerService);
   private accountService = inject(AccountService);
   private router = inject(Router);
-  private auth = inject(AuthService);
 
   protected readonly RequestStatus = RequestStatus;
   protected readonly label = accountLabel;
@@ -92,7 +90,7 @@ export class Customers implements OnInit {
   }
 
   // ------------------------------------------------------------------
-  // Nouveau client (fiche customer-service + identifiants auth-service)
+  // Nouveau client (fiche customer-service + compte Keycloak)
   // ------------------------------------------------------------------
   showCreate = signal(false);
   creating = signal(false);
@@ -138,8 +136,8 @@ export class Customers implements OnInit {
     this.customerService.saveCustomer({ name: f.name.trim(), email: f.email.trim() }).subscribe({
       next: (customer) => {
         if (!f.createAccess) return this.afterCreate(customer, `Client « ${customer.name} » créé.`);
-        this.auth
-          .createUser({ username: f.username.trim(), password: f.password, role: 'CLIENT', customerId: customer.id, fullName: customer.name })
+        this.customerService
+          .createAccess(customer.id!, f.username.trim(), f.password)
           .subscribe({
             next: (user) => this.afterCreate(customer, `Client « ${customer.name} » créé · identifiant de connexion : ${user.username}`),
             error: (err) => {

@@ -19,4 +19,9 @@ export class CustomerService {
   saveCustomer(customer: Customer): Observable<Customer> {
     return this.http.post<Customer>(`${CUSTOMER_SERVICE_URL}/customers`, customer);
   }
+
+  /** Crée l'utilisateur Keycloak (rôle CLIENT, attribut customerId) rattaché à la fiche client. */
+  createAccess(customerId: number, username: string, password: string): Observable<{ username: string; keycloakId: string }> {
+    return this.http.post<{ username: string; keycloakId: string }>(`${CUSTOMER_SERVICE_URL}/customers/${customerId}/access`, { username, password });
+  }
 }

@@ -1,0 +1,155 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Mon espace</p>
+      <h1 class="page-title">Mes crédits</h1>
+      <p class="page-subtitle">Déposez une demande ici ou depuis Telegram : toutes vos demandes apparaissent ci-dessous.</p>
+    </div>
+    <button class="btn btn-ghost" (click)="load(); loadLink()"><i class="bi bi-arrow-clockwise"></i> Actualiser</button>
+  </header>
+
+  <div class="top">
+    <!-- Dépôt -->
+    <section class="card">
+      <div class="card-header"><span class="card-title"><i class="bi bi-cash-coin"></i> Nouvelle demande de crédit</span></div>
+
+      @switch (step()) {
+        @case ('form') {
+          <form class="body" (ngSubmit)="review()">
+            <div class="form-grid">
+              <div class="field">
+                <label for="amount">Montant (MAD)</label>
+                <input id="amount" name="amount" type="number" min="1000" max="2000000" step="100" class="input amount"
+                       [(ngModel)]="amount" placeholder="ex. 50 000" required />
+                <span class="hint">Entre 1 000 et 2 000 000 MAD</span>
+              </div>
+              <div class="field">
+                <label for="duration">Durée (mois)</label>
+                <input id="duration" name="duration" type="number" min="6" max="360" step="1" class="input amount"
+                       [(ngModel)]="durationMonths" placeholder="ex. 36" required />
+                <div class="chips">
+                  @for (d of durations; track d) {
+                    <button type="button" class="chip" [class.active]="durationMonths === d" (click)="durationMonths = d">
+                      {{ d >= 12 && d % 12 === 0 ? d / 12 + ' an' + (d > 12 ? 's' : '') : d + ' mois' }}
+                    </button>
+                  }
+                </div>
+              </div>
+            </div>
+            @if (formError()) {
+              <div class="alert alert-error" role="alert"><i class="bi bi-exclamation-circle"></i> {{ formError() }}</div>
+            }
+            <button class="btn btn-primary" type="submit">Vérifier ma demande <i class="bi bi-arrow-right"></i></button>
+          </form>
+        }
+
+        @case ('confirm') {
+          <div class="body">
+            <p class="section-label">Récapitulatif — à confirmer</p>
+            <dl class="recap">
+              <div><dt>Montant</dt><dd>{{ amount | number: '1.0-2' }} MAD</dd></div>
+              <div><dt>Durée</dt><dd>{{ durationMonths }} mois</dd></div>
+              <div><dt>Canal</dt><dd><i class="bi bi-globe2"></i> Web</dd></div>
+            </dl>
+            <div class="alert alert-info"><i class="bi bi-info-circle"></i> Votre demande ne sera enregistrée qu'après confirmation.</div>
+            <div class="actions">
+              <button class="btn btn-ghost" type="button" (click)="step.set('form')" [disabled]="submitting()">
+                <i class="bi bi-pencil"></i> Modifier
+              </button>
+              <button class="btn btn-primary" type="button" (click)="confirm()" [disabled]="submitting()">
+                @if (submitting()) { <span class="spin"></span> Envoi… } @else { <i class="bi bi-check2"></i> Confirmer le dépôt }
+              </button>
+            </div>
+          </div>
+        }
+
+        @case ('done') {
+          <div class="body done">
+            <span class="done-icon"><i class="bi bi-check2-circle"></i></span>
+            <p class="done-title">Demande enregistrée</p>
+            <p class="done-ref">Référence <strong>{{ created()?.reference }}</strong></p>
+            <span class="pill pill-orange">En attente</span>
+            <p class="hint">Vous serez notifié de la décision de votre conseiller.</p>
+            <button class="btn btn-ghost btn-sm" type="button" (click)="restart()"><i class="bi bi-plus-lg"></i> Nouvelle demande</button>
+          </div>
+        }
+      }
+    </section>
+
+    <!-- Telegram -->
+    <section class="card telegram">
+      <div class="card-header"><span class="card-title"><i class="bi bi-telegram"></i> Déposer depuis Telegram</span></div>
+      <div class="body">
+        @if (link()?.linked) {
+          <div class="linked">
+            <span class="tg-icon"><i class="bi bi-telegram"></i></span>
+            <div>
+              <strong>Compte Telegram lié</strong>
+              <p class="hint">{{ link()?.telegramUsername ? '@' + link()?.telegramUsername + ' · ' : '' }}depuis le {{ link()?.linkedAt | date: 'dd/MM/yyyy HH:mm' }}</p>
+            </div>
+          </div>
+          <p class="hint">Écrivez au bot, par exemple : « Je voudrais 50 000 MAD sur 3 ans » ou « Où en sont mes demandes ? ».</p>
+          <button class="btn btn-ghost btn-sm" type="button" (click)="unlink()"><i class="bi bi-x-circle"></i> Délier</button>
+        } @else {
+          <p>Associez votre compte Telegram à votre identité E-Bank pour déposer et suivre vos demandes depuis le chatbot.</p>
+          @if (code(); as c) {
+            <div class="code-box">
+              <span class="hint">Votre code (valable jusqu'à {{ c.expiresAt | date: 'HH:mm' }})</span>
+              <span class="code">{{ c.code }}</span>
+              @if (c.deepLink) {
+                <a class="btn btn-primary btn-sm" [href]="c.deepLink" target="_blank" rel="noopener"><i class="bi bi-telegram"></i> Ouvrir Telegram</a>
+              }
+              <span class="hint">ou envoyez au bot : <code>/start {{ c.code }}</code>
+                <button class="btn btn-icon btn-ghost" type="button" (click)="copy('/start ' + c.code)" aria-label="Copier"><i class="bi bi-copy"></i></button>
+              </span>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" (click)="loadLink()"><i class="bi bi-arrow-clockwise"></i> J'ai envoyé le code</button>
+          } @else {
+            <button class="btn btn-primary" type="button" (click)="generateCode()" [disabled]="generating()">
+              <i class="bi bi-link-45deg"></i> Lier mon Telegram
+            </button>
+          }
+        }
+        @if (linkError()) {
+          <div class="alert alert-error"><i class="bi bi-exclamation-circle"></i> {{ linkError() }}</div>
+        }
+      </div>
+    </section>
+  </div>
+
+  <!-- Liste -->
+  <section class="card">
+    <div class="card-header">
+      <span class="card-title"><i class="bi bi-list-check"></i> Mes demandes</span>
+      <span class="person-sub">{{ list().length }}</span>
+    </div>
+    @if (loading()) {
+      <div class="body"><span class="skeleton" style="height: 40px"></span></div>
+    } @else if (listError()) {
+      <div class="state error"><span class="state-icon"><i class="bi bi-wifi-off"></i></span><span>{{ listError() }}</span></div>
+    } @else {
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>Référence</th><th>Déposée le</th><th>Canal</th><th class="num">Montant</th><th>Durée</th><th>Statut</th><th>Décision</th></tr>
+          </thead>
+          <tbody>
+            @for (c of list(); track c.reference) {
+              <tr>
+                <td class="mono">{{ c.reference }}</td>
+                <td>{{ c.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+                <td><i class="bi" [class]="channelIcon(c.channel)"></i> {{ channelLabel(c.channel) }}</td>
+                <td class="num money">{{ c.amount | number: '1.0-2' }}<span class="cur">MAD</span></td>
+                <td>{{ c.durationMonths }} mois</td>
+                <td><span [class]="statusPill(c.status)">{{ statusLabel(c.status) }}</span></td>
+                <td class="reason">{{ c.decisionReason ?? '—' }}</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7"><div class="state"><span class="state-icon"><i class="bi bi-inbox"></i></span><span>Aucune demande pour le moment.</span></div></td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </section>
+</div>

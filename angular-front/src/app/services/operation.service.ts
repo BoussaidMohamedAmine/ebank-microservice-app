@@ -8,17 +8,17 @@ import { EBANK_SERVICE_URL } from './api.config';
 export class OperationService {
   private http = inject(HttpClient);
 
-  /** ADMIN */
+  /** CLIENT (propriétaire du compte) */
   credit(accountId: string, amount: number, description?: string): Observable<Operation> {
     return this.http.post<Operation>(`${EBANK_SERVICE_URL}/accounts/${accountId}/credit`, { amount, description });
   }
 
-  /** ADMIN — erreur 400 "Solde insuffisant" si le solde ne suffit pas */
+  /** CLIENT (propriétaire du compte) — erreur 400 "Solde insuffisant" si le solde ne suffit pas */
   debit(accountId: string, amount: number, description?: string): Observable<Operation> {
     return this.http.post<Operation>(`${EBANK_SERVICE_URL}/accounts/${accountId}/debit`, { amount, description });
   }
 
-  /** ADMIN — renvoie le débit et le crédit créés */
+  /** CLIENT (propriétaire du compte) — renvoie le débit et le crédit créés */
   transfer(fromAccountId: string, toAccountId: string, amount: number, description?: string): Observable<Operation[]> {
     return this.http.post<Operation[]>(`${EBANK_SERVICE_URL}/accounts/transfer`, {
       fromAccountId,
@@ -28,12 +28,12 @@ export class OperationService {
     });
   }
 
-  /** ADMIN ou propriétaire du compte */
+  /** CONSEILLER ou propriétaire du compte */
   getAccountOperations(accountId: string): Observable<Operation[]> {
     return this.http.get<Operation[]>(`${EBANK_SERVICE_URL}/accounts/${accountId}/operations`);
   }
 
-  /** ADMIN */
+  /** CONSEILLER */
   getAllOperations(): Observable<Operation[]> {
     return this.http.get<Operation[]>(`${EBANK_SERVICE_URL}/operations`);
   }

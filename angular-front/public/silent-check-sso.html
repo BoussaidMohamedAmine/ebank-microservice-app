@@ -1,0 +1,9 @@
+<!doctype html>
+<html>
+  <body>
+    <!-- Utilisé par keycloak-js pour vérifier la session sans recharger l'application (check-sso) -->
+    <script>
+      parent.postMessage(location.href, location.origin);
+    </script>
+  </body>
+</html>

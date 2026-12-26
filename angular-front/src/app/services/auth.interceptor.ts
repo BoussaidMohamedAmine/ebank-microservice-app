@@ -1,23 +1,23 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { catchError, throwError } from 'rxjs';
+import { catchError, from, switchMap, throwError } from 'rxjs';
 import { AuthService } from './auth.service';
+import { GATEWAY_URL } from './api.config';
 
 /**
- * Ajoute "Authorization: Bearer <token>" à chaque requête vers l'API,
- * et renvoie vers la page de connexion si le token est refusé (401 : expiré ou invalide).
+ * Ajoute "Authorization: Bearer <token Keycloak>" aux appels vers la gateway.
+ * Le token est rafraîchi juste avant l'appel s'il expire bientôt.
+ * Une réponse 401 (session expirée) renvoie vers la connexion Keycloak.
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
-  const token = auth.token();
-  const isLogin = req.url.endsWith('/auth/login');
+  if (!req.url.startsWith(GATEWAY_URL)) return next(req);
 
-  const request = token && !isLogin ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
-
-  return next(request).pipe(
+  return from(auth.freshToken()).pipe(
+    switchMap((token) => next(token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req)),
     catchError((err: unknown) => {
-      if (err instanceof HttpErrorResponse && err.status === 401 && !isLogin && token) {
-        auth.logout(true);
+      if (err instanceof HttpErrorResponse && err.status === 401 && auth.isLoggedIn()) {
+        auth.login(location.pathname);
       }
       return throwError(() => err);
     }),

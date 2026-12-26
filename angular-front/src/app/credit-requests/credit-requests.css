@@ -1,0 +1,280 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+}
+
+.filters .section-label {
+  margin: 0;
+}
+
+.date {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.date .input {
+  height: 34px;
+  width: 150px;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+}
+
+.kpi-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+  font-size: 16px;
+  background: var(--violet-50);
+  color: var(--violet-600);
+}
+
+.kpi-icon.green {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.kpi-icon.orange {
+  background: var(--orange-bg);
+  color: var(--orange);
+}
+
+.kpi-icon.red {
+  background: var(--red-bg, #fdecec);
+  color: var(--red, #d64545);
+}
+
+.kpi-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.kpi-value {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.channels {
+  margin: 10px 2px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.kafka {
+  padding: 14px 18px;
+  margin-bottom: 20px;
+}
+
+.kafka-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.kafka-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.kafka-grid b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 6px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.layout.with-panel {
+  grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pad {
+  padding: 16px 18px;
+}
+
+.row {
+  cursor: pointer;
+}
+
+.row:hover td {
+  background: var(--violet-50);
+}
+
+.row.sel td {
+  background: var(--violet-100);
+}
+
+.num {
+  text-align: right;
+}
+
+.cur {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.panel {
+  position: sticky;
+  top: 20px;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-head .hint {
+  margin: 4px 0 0;
+}
+
+.ref {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+  margin: 0 0 18px;
+}
+
+.facts dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+
+.motif {
+  width: 100%;
+  height: auto;
+  padding: 10px 12px;
+  resize: vertical;
+  margin-bottom: 10px;
+}
+
+.decide {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.refuse {
+  color: var(--red, #d64545);
+}
+
+.trail,
+.events {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trail li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 13px;
+}
+
+.trail li > span:last-child,
+.events li > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trail small,
+.events small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--orange);
+  flex: none;
+}
+
+.dot.ok {
+  background: var(--violet-500, #7c5cff);
+}
+
+.events li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+  .kpis {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .layout.with-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

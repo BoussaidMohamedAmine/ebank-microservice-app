@@ -1,51 +1,30 @@
-import { Component, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { Component, inject } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { AuthService } from '../services/auth.service';
-import { errorMessage } from '../shared/account-type';
 
+/**
+ * Page d'accueil non connectée : la saisie de l'identifiant et du mot de passe se fait
+ * sur la page de Keycloak (OpenID Connect) — Angular ne voit jamais le mot de passe.
+ */
 @Component({
   selector: 'app-login',
-  imports: [FormsModule],
   templateUrl: './login.html',
   styleUrl: './login.css',
 })
 export class Login {
-  private auth = inject(AuthService);
-  private router = inject(Router);
+  protected readonly auth = inject(AuthService);
   private route = inject(ActivatedRoute);
 
-  username = '';
-  password = '';
-  showPassword = signal(false);
-  loading = signal(false);
-  error = signal('');
   expired = this.route.snapshot.queryParamMap.has('expired');
 
   readonly demoAccounts = [
-    { label: 'Administrateur', icon: 'bi-shield-lock', username: 'admin', password: 'admin123' },
+    { label: 'Conseiller', icon: 'bi-shield-lock', username: 'conseiller', password: 'conseiller123' },
     { label: 'Client · Amine', icon: 'bi-person', username: 'amine', password: '1234' },
+    { label: 'Client · Mohammed', icon: 'bi-person', username: 'mohammed', password: '1234' },
   ];
 
-  fill(account: { username: string; password: string }) {
-    this.username = account.username;
-    this.password = account.password;
-    this.error.set('');
-  }
-
-  submit() {
-    if (!this.username.trim() || !this.password || this.loading()) return;
-    this.loading.set(true);
-    this.error.set('');
-    this.auth.login(this.username.trim(), this.password).subscribe({
-      next: () => {
-        const redirect = this.route.snapshot.queryParamMap.get('redirect');
-        this.router.navigateByUrl(redirect && redirect !== '/login' ? redirect : this.auth.homeUrl());
-      },
-      error: (err) => {
-        this.error.set(errorMessage(err));
-        this.loading.set(false);
-      },
-    });
+  signIn() {
+    const redirect = this.route.snapshot.queryParamMap.get('redirect');
+    this.auth.login(redirect && redirect !== '/login' ? redirect : '/');
   }
 }

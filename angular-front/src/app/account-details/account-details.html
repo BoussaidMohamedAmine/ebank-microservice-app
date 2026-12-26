@@ -1,5 +1,5 @@
 <div class="page">
-  @if (auth.isAdmin()) {
+  @if (auth.isConseiller()) {
     <a routerLink="/accounts" class="back"><i class="bi bi-arrow-left"></i> Retour aux comptes</a>
   } @else {
     <a routerLink="/me" class="back"><i class="bi bi-arrow-left"></i> Retour à mon espace</a>
@@ -53,7 +53,7 @@
           </div>
 
           <!-- L'administrateur consulte uniquement -->
-          @if (auth.isAdmin()) {
+          @if (auth.isConseiller()) {
             <div class="alert alert-info">
               <i class="bi bi-eye"></i>
               <span>Consultation uniquement : les opérations (crédit, débit, virement) sont effectuées par le client titulaire depuis son espace.</span>
@@ -153,7 +153,7 @@
               <h2 class="profile-name">{{ acc.customer?.name ?? 'Client inconnu' }}</h2>
               <p class="person-sub">Client n°{{ acc.customerId }}</p>
               <div class="profile-line"><i class="bi bi-envelope"></i> {{ acc.customer?.email ?? '—' }}</div>
-              @if (auth.isAdmin()) {
+              @if (auth.isConseiller()) {
                 <a class="btn btn-ghost profile-btn" routerLink="/customers" [queryParams]="{ id: acc.customerId }">
                   <i class="bi bi-person-lines-fill"></i> Voir la fiche client
                 </a>
@@ -188,7 +188,7 @@
           <!-- Autres comptes du client -->
           <section class="card">
             <div class="card-header">
-              <span class="card-title"><i class="bi bi-wallet2"></i> {{ auth.isAdmin() ? 'Autres comptes du client' : 'Mes autres comptes' }}</span>
+              <span class="card-title"><i class="bi bi-wallet2"></i> {{ auth.isConseiller() ? 'Autres comptes du client' : 'Mes autres comptes' }}</span>
               <span class="person-sub">{{ siblings().length }}</span>
             </div>
             <ul class="list">

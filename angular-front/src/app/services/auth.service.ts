@@ -1,121 +1,99 @@
-import { computed, inject, Injectable, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Router } from '@angular/router';
-import { map, Observable, tap } from 'rxjs';
-import { AuthUser, LoginResponse, Role } from '../model/account.model';
-import { AUTH_SERVICE_URL } from './api.config';
-
-const TOKEN_KEY = 'ebank.token';
-const USER_KEY = 'ebank.user';
-
-export interface CreateUserRequest {
-  username: string;
-  password: string;
-  role: Role;
-  customerId?: number | null;
-  fullName?: string;
-}
+import { computed, Injectable, signal } from '@angular/core';
+import Keycloak from 'keycloak-js';
+import { AuthUser, Role } from '../model/account.model';
+import { KEYCLOAK } from './api.config';
 
 /**
- * Connexion / déconnexion et utilisateur courant.
- * Le token JWT est conservé dans le localStorage pour survivre à un rechargement de page.
+ * Connexion avec Keycloak et OpenID Connect (flux "authorization code" + PKCE).
+ *
+ * - La page de connexion est celle de Keycloak : Angular ne voit jamais le mot de passe.
+ * - Le token d'accès (JWT) contient les rôles du royaume (realm_access.roles : CLIENT ou CONSEILLER)
+ *   et, pour un client, son customerId. Les droits sont de toute façon revérifiés côté serveur.
+ * - Le token est rafraîchi automatiquement avant chaque appel d'API (voir l'intercepteur).
  */
 @Injectable({ providedIn: 'root' })
 export class AuthService {
-  private http = inject(HttpClient);
-  private router = inject(Router);
+  private readonly keycloak = new Keycloak({ url: KEYCLOAK.url, realm: KEYCLOAK.realm, clientId: KEYCLOAK.clientId });
 
-  private readonly _token = signal<string | null>(storageGet(TOKEN_KEY));
-  private readonly _user = signal<AuthUser | null>(parseJson(storageGet(USER_KEY)));
+  private readonly _user = signal<AuthUser | null>(null);
+  /** Keycloak injoignable au démarrage : la page d'accueil l'affiche. */
+  readonly unavailable = signal(false);
 
-  readonly token = this._token.asReadonly();
   readonly user = this._user.asReadonly();
-  readonly isLoggedIn = computed(() => !!this._token() && !!this._user());
-  readonly isAdmin = computed(() => this._user()?.role === 'ADMIN');
+  readonly isLoggedIn = computed(() => !!this._user());
+  readonly isConseiller = computed(() => this._user()?.role === 'CONSEILLER');
   readonly isClient = computed(() => this._user()?.role === 'CLIENT');
   readonly displayName = computed(() => this._user()?.fullName || this._user()?.username || '');
 
-  constructor() {
-    // Token expiré au rechargement de la page : on repart déconnecté
-    const token = this._token();
-    if (token && isExpired(token)) this.clear();
+  /** Appelé au démarrage de l'application (provideAppInitializer). */
+  async init(): Promise<void> {
+    try {
+      const authenticated = await this.keycloak.init({
+        onLoad: 'check-sso',
+        pkceMethod: 'S256',
+        checkLoginIframe: false,
+        silentCheckSsoRedirectUri: `${location.origin}/silent-check-sso.html`,
+      });
+      if (authenticated) this.refreshUser();
+      this.keycloak.onTokenExpired = () => {
+        this.keycloak.updateToken(30).catch(() => this.clear());
+      };
+      this.keycloak.onAuthRefreshSuccess = () => this.refreshUser();
+      this.keycloak.onAuthLogout = () => this.clear();
+    } catch {
+      this.unavailable.set(true);
+    }
   }
 
-  login(username: string, password: string): Observable<AuthUser> {
-    return this.http.post<LoginResponse>(`${AUTH_SERVICE_URL}/auth/login`, { username, password }).pipe(
-      tap((res) => {
-        storageSet(TOKEN_KEY, res.accessToken);
-        storageSet(USER_KEY, JSON.stringify(res.user));
-        this._token.set(res.accessToken);
-        this._user.set(res.user);
-      }),
-      map((res) => res.user),
-    );
+  /** Redirige vers la page de connexion Keycloak, puis revient sur l'application. */
+  login(redirectPath = '/') {
+    return this.keycloak.login({ redirectUri: `${location.origin}${redirectPath}` });
   }
 
-  /** JWT sans état : se déconnecter = oublier le token côté navigateur. */
-  logout(expired = false) {
+  logout() {
     this.clear();
-    this.router.navigate(['/login'], { queryParams: expired ? { expired: 1 } : {} });
+    return this.keycloak.logout({ redirectUri: `${location.origin}/login` });
+  }
+
+  /** Token valide pour au moins 30 secondes (rafraîchi si besoin), ou null si non connecté. */
+  async freshToken(): Promise<string | null> {
+    if (!this.keycloak.authenticated) return null;
+    try {
+      await this.keycloak.updateToken(30);
+      return this.keycloak.token ?? null;
+    } catch {
+      this.clear();
+      return null;
+    }
   }
 
   /** Page d'accueil selon le rôle. */
   homeUrl(): string {
-    return this.isAdmin() ? '/accounts' : '/me';
+    return this.isConseiller() ? '/credit-requests' : '/me';
   }
 
-  /** ADMIN : créer les identifiants de connexion d'un client. */
-  createUser(request: CreateUserRequest): Observable<AuthUser> {
-    return this.http.post<AuthUser>(`${AUTH_SERVICE_URL}/auth/users`, request);
+  private refreshUser() {
+    const t = this.keycloak.tokenParsed as Record<string, any> | undefined;
+    if (!t) return this.clear();
+    const roles: string[] = t['realm_access']?.['roles'] ?? [];
+    const role: Role | null = roles.includes('CONSEILLER') ? 'CONSEILLER' : roles.includes('CLIENT') ? 'CLIENT' : null;
+    if (!role) {
+      // Utilisateur Keycloak sans rôle E-Bank : on ne l'admet pas dans l'application
+      this.clear();
+      this.unavailable.set(false);
+      return;
+    }
+    const customerId = t['customerId'] != null ? Number(t['customerId']) : null;
+    this._user.set({
+      id: 0,
+      username: t['preferred_username'],
+      role,
+      customerId,
+      fullName: t['name'] || t['preferred_username'],
+    });
   }
 
   private clear() {
-    storageRemove(TOKEN_KEY);
-    storageRemove(USER_KEY);
-    this._token.set(null);
     this._user.set(null);
-  }
-}
-
-/** Lit la date d'expiration ("exp") dans la partie centrale du JWT. */
-function isExpired(token: string): boolean {
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return typeof payload.exp === 'number' && payload.exp * 1000 < Date.now();
-  } catch {
-    return true;
-  }
-}
-
-// Le localStorage peut être indisponible (navigation privée, stockage bloqué)
-function storageGet(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function storageSet(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* session uniquement en mémoire */
-  }
-}
-
-function storageRemove(key: string) {
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    /* rien à faire */
-  }
-}
-
-function parseJson<T>(value: string | null): T | null {
-  try {
-    return value ? (JSON.parse(value) as T) : null;
-  } catch {
-    return null;
   }
 }

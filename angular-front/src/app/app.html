@@ -7,15 +7,18 @@
       </a>
 
       <nav class="nav">
-        <span class="nav-section">{{ auth.isAdmin() ? 'Administration' : 'Menu' }}</span>
+        <span class="nav-section">{{ auth.isConseiller() ? 'Conseiller' : 'Menu' }}</span>
         @for (item of nav(); track item.path) {
           <a class="nav-item" [routerLink]="item.path" routerLinkActive="active">
             <i class="bi" [class]="item.icon"></i><span>{{ item.label }}</span>
+            @if (item.badge && item.badge() > 0) {
+              <span class="nav-badge">{{ item.badge() }}</span>
+            }
           </a>
         }
       </nav>
 
-      @if (auth.isAdmin()) {
+      @if (auth.isConseiller()) {
         <a class="promo" routerLink="/chat">
           <span class="promo-orb"></span>
           <span class="promo-title">Assistant IA</span>
@@ -28,7 +31,7 @@
         <span class="user-avatar">{{ initials() }}</span>
         <div class="user-info">
           <span class="user-name">{{ auth.displayName() }}</span>
-          <span class="user-role">{{ auth.isAdmin() ? 'Administrateur' : 'Client' }}</span>
+          <span class="user-role">{{ auth.isConseiller() ? 'Conseiller' : 'Client' }}</span>
         </div>
         <button class="logout" type="button" (click)="auth.logout()" title="Se déconnecter" aria-label="Se déconnecter">
           <i class="bi bi-box-arrow-right"></i>

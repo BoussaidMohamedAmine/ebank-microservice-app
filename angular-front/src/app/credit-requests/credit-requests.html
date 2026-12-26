@@ -1,0 +1,168 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Conseiller</p>
+      <h1 class="page-title">Demandes de crédit</h1>
+      <p class="page-subtitle">Dépôts depuis Angular et depuis Telegram : mêmes indicateurs, même traitement.</p>
+    </div>
+    <button class="btn btn-ghost" (click)="load()"><i class="bi bi-arrow-clockwise"></i> Actualiser</button>
+  </header>
+
+  <!-- Période de dépôt -->
+  <section class="card filters">
+    <span class="section-label">Période de dépôt</span>
+    <div class="segmented">
+      <button [class.active]="period() === 'all'" (click)="setPeriod('all')">Tout</button>
+      <button [class.active]="period() === '7'" (click)="setPeriod('7')">7 jours</button>
+      <button [class.active]="period() === '30'" (click)="setPeriod('30')">30 jours</button>
+    </div>
+    <label class="date">Du <input type="date" class="input" [(ngModel)]="from" (change)="customPeriod()" /></label>
+    <label class="date">au <input type="date" class="input" [(ngModel)]="to" (change)="customPeriod()" /></label>
+  </section>
+
+  <!-- Indicateurs (credit-service) -->
+  <section class="kpis">
+    <div class="card kpi"><span class="kpi-icon orange"><i class="bi bi-hourglass-split"></i></span><span class="kpi-label">En attente</span><span class="kpi-value">{{ stats()?.pending ?? '—' }}</span></div>
+    <div class="card kpi"><span class="kpi-icon green"><i class="bi bi-check2-circle"></i></span><span class="kpi-label">Acceptées</span><span class="kpi-value">{{ stats()?.accepted ?? '—' }}</span></div>
+    <div class="card kpi"><span class="kpi-icon red"><i class="bi bi-x-circle"></i></span><span class="kpi-label">Refusées</span><span class="kpi-value">{{ stats()?.rejected ?? '—' }}</span></div>
+    <div class="card kpi"><span class="kpi-icon"><i class="bi bi-stopwatch"></i></span><span class="kpi-label">Délai moyen de décision</span><span class="kpi-value">{{ delay(stats()?.averageDecisionSeconds) }}</span></div>
+  </section>
+  <p class="channels">
+    <i class="bi bi-globe2"></i> {{ stats()?.web ?? 0 }} via le web · <i class="bi bi-telegram"></i> {{ stats()?.telegram ?? 0 }} via Telegram · {{ stats()?.total ?? 0 }} au total
+  </p>
+
+  <!-- Extension : tableau de bord alimenté par Kafka -->
+  <section class="card kafka">
+    <div class="kafka-head">
+      <span class="card-title"><i class="bi bi-broadcast"></i> Vue Kafka <span class="hint">reporting-service · construite à partir des événements</span></span>
+      @if (kafka()) {
+        <span [class]="consistent() ? 'pill pill-green' : 'pill pill-orange'">{{ consistent() ? 'Concorde avec la base crédit' : 'En cours de synchronisation' }}</span>
+      }
+    </div>
+    @if (kafkaError()) {
+      <div class="alert alert-error"><i class="bi bi-exclamation-circle"></i> {{ kafkaError() }}</div>
+    } @else if (kafka(); as k) {
+      <div class="kafka-grid">
+        <span><b>{{ k.pending }}</b> en attente</span>
+        <span><b>{{ k.accepted }}</b> acceptées</span>
+        <span><b>{{ k.rejected }}</b> refusées</span>
+        <span><b>{{ delay(k.averageDecisionSeconds) }}</b> délai moyen</span>
+        <span><b>{{ k.processedEvents }}</b> événements traités</span>
+        <span>dernier : <b>{{ k.lastEventAt ? (k.lastEventAt | date: 'dd/MM HH:mm:ss') : '—' }}</b></span>
+      </div>
+    }
+  </section>
+
+  <div class="layout" [class.with-panel]="selected()">
+    <!-- Liste -->
+    <section class="card">
+      <div class="toolbar">
+        <div class="segmented">
+          <button [class.active]="status() === ''" (click)="status.set('')">Toutes</button>
+          <button [class.active]="status() === 'PENDING'" (click)="status.set('PENDING')">En attente</button>
+          <button [class.active]="status() === 'ACCEPTED'" (click)="status.set('ACCEPTED')">Acceptées</button>
+          <button [class.active]="status() === 'REJECTED'" (click)="status.set('REJECTED')">Refusées</button>
+        </div>
+        <div class="segmented">
+          <button [class.active]="channel() === ''" (click)="channel.set('')">Tous canaux</button>
+          <button [class.active]="channel() === 'WEB'" (click)="channel.set('WEB')"><i class="bi bi-globe2"></i> Web</button>
+          <button [class.active]="channel() === 'TELEGRAM'" (click)="channel.set('TELEGRAM')"><i class="bi bi-telegram"></i> Telegram</button>
+        </div>
+      </div>
+      @if (loading()) {
+        <div class="pad"><span class="skeleton" style="height: 44px"></span></div>
+      } @else if (error()) {
+        <div class="state error"><span class="state-icon"><i class="bi bi-wifi-off"></i></span><span>{{ error() }}</span></div>
+      } @else {
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Référence</th><th>Client</th><th>Canal</th><th class="num">Montant</th><th>Durée</th><th>Déposée le</th><th>Statut</th></tr></thead>
+            <tbody>
+              @for (c of filtered(); track c.reference) {
+                <tr class="row" [class.sel]="c.reference === selected()?.reference" (click)="open(c)">
+                  <td class="mono">{{ c.reference }}</td>
+                  <td>{{ c.customerName }}</td>
+                  <td><i class="bi" [class]="channelIcon(c.channel)"></i> {{ channelLabel(c.channel) }}</td>
+                  <td class="num money">{{ c.amount | number: '1.0-0' }}<span class="cur">MAD</span></td>
+                  <td>{{ c.durationMonths }} mois</td>
+                  <td>{{ c.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+                  <td><span [class]="statusPill(c.status)">{{ statusLabel(c.status) }}</span></td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7"><div class="state"><span class="state-icon"><i class="bi bi-inbox"></i></span><span>Aucune demande sur cette période.</span></div></td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+
+    <!-- Détail, décision, audit, événements -->
+    @if (selected(); as c) {
+      <aside class="card panel">
+        <div class="panel-head">
+          <div>
+            <div class="mono ref">{{ c.reference }}</div>
+            <div class="hint">{{ c.customerName }} · <i class="bi" [class]="channelIcon(c.channel)"></i> {{ channelLabel(c.channel) }}</div>
+          </div>
+          <button class="btn btn-ghost btn-icon" (click)="close()" aria-label="Fermer"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="pad">
+          <dl class="facts">
+            <div><dt>Montant</dt><dd>{{ c.amount | number: '1.0-2' }} MAD</dd></div>
+            <div><dt>Durée</dt><dd>{{ c.durationMonths }} mois</dd></div>
+            <div><dt>Déposée le</dt><dd>{{ c.createdAt | date: 'dd/MM/yyyy HH:mm' }}</dd></div>
+            <div><dt>Statut</dt><dd><span [class]="statusPill(c.status)">{{ statusLabel(c.status) }}</span></dd></div>
+          </dl>
+
+          @if (c.status === 'PENDING') {
+            <span class="section-label">Décision</span>
+            <textarea class="input motif" [(ngModel)]="reason" placeholder="Motif de la décision (obligatoire)" rows="3"></textarea>
+            @if (decisionError()) {
+              <div class="alert alert-error"><i class="bi bi-exclamation-circle"></i> {{ decisionError() }}</div>
+            }
+            <div class="decide">
+              <button class="btn btn-ghost refuse" (click)="decide('REJECTED')" [disabled]="deciding()"><i class="bi bi-x-lg"></i> Refuser</button>
+              <button class="btn btn-primary" (click)="decide('ACCEPTED')" [disabled]="deciding()"><i class="bi bi-check2"></i> Accepter</button>
+            </div>
+          } @else {
+            <div class="alert alert-info"><i class="bi bi-lock"></i>
+              <span>Décision définitive de {{ c.decidedBy }} le {{ c.decidedAt | date: 'dd/MM/yyyy HH:mm' }} — délai {{ delay(decisionSeconds(c)) }}<br />Motif : {{ c.decisionReason }}</span>
+            </div>
+          }
+
+          <span class="section-label">Journal d'audit (Kafka)</span>
+          <ul class="trail">
+            @for (a of audit(); track a.id) {
+              <li>
+                <span class="dot" [class.ok]="a.eventType === 'CREDIT_DECIDED'"></span>
+                <span>
+                  <b>{{ a.eventType === 'CREDIT_REQUESTED' ? 'Dépôt (' + channelLabel(a.channel) + ')' : statusLabel(a.status) + ' par ' + a.decidedBy }}</b>
+                  <small>{{ a.occurredAt | date: 'dd/MM HH:mm:ss' }} · partition {{ a.kafkaPartition }}, offset {{ a.kafkaOffset }}</small>
+                </span>
+              </li>
+            } @empty {
+              <li class="hint">Aucune entrée (événement pas encore consommé ?)</li>
+            }
+          </ul>
+
+          <span class="section-label">Événements publiés</span>
+          <ul class="events">
+            @for (e of events(); track e.eventId) {
+              <li>
+                <span>
+                  <b>{{ e.eventType }}</b>
+                  <small class="mono">{{ e.eventId.slice(0, 8) }}… · {{ e.publishedAt ? 'publié ' + (e.publishedAt | date: 'HH:mm:ss') : 'en attente' }}{{ e.replayCount ? ' · rejoué ' + e.replayCount + '×' : '' }}</small>
+                </span>
+                <button class="btn btn-ghost btn-sm" (click)="replay(e)" [disabled]="!e.publishedAt" title="Republier le même événement (même eventId)"><i class="bi bi-arrow-repeat"></i> Rejouer</button>
+              </li>
+            }
+          </ul>
+          @if (replayMessage()) {
+            <div class="alert alert-info"><i class="bi bi-arrow-repeat"></i> {{ replayMessage() }}</div>
+          }
+        </div>
+      </aside>
+    }
+  </div>
+</div>

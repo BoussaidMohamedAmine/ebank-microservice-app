@@ -1,0 +1,79 @@
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pad {
+  padding: 16px 18px;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.list li:last-child {
+  border-bottom: 0;
+}
+
+.list li.unread {
+  background: var(--violet-50);
+}
+
+.list li.empty {
+  cursor: default;
+}
+
+.icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 17px;
+  background: var(--violet-50);
+  color: var(--violet-600);
+}
+
+.icon.ok {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.icon.ko {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  font-size: 14px;
+}
+
+.text small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--violet-100);
+  color: var(--violet-700);
+}

@@ -7,77 +7,45 @@
       <h2>Votre banque,<br />plus simple et plus intelligente.</h2>
       <ul>
         <li><i class="bi bi-wallet2"></i> Comptes et opérations en temps réel</li>
-        <li><i class="bi bi-arrow-left-right"></i> Crédits, débits et virements</li>
-        <li><i class="bi bi-stars"></i> Assistant IA pour les conseillers</li>
+        <li><i class="bi bi-cash-coin"></i> Demandes de crédit depuis le web ou Telegram</li>
+        <li><i class="bi bi-bell"></i> Notification dès la décision du conseiller</li>
       </ul>
     </div>
   </aside>
 
-  <!-- Formulaire -->
   <main class="form-panel">
-    <form class="form-card" (ngSubmit)="submit()">
+    <div class="form-card">
       <div>
         <h1>Connexion</h1>
-        <p class="sub">Accédez à votre espace E-Bank.</p>
+        <p class="sub">L'authentification est assurée par Keycloak (OpenID Connect).</p>
       </div>
 
-      @if (expired && !error()) {
+      @if (auth.unavailable()) {
+        <div class="alert alert-error" role="alert">
+          <i class="bi bi-exclamation-circle"></i> Le serveur d'authentification (Keycloak) est injoignable. Vérifiez qu'il est démarré puis rechargez la page.
+        </div>
+      } @else if (expired) {
         <div class="alert alert-info"><i class="bi bi-clock-history"></i> Votre session a expiré, reconnectez-vous.</div>
       }
-      @if (error()) {
-        <div class="alert alert-error" role="alert"><i class="bi bi-exclamation-circle"></i> {{ error() }}</div>
-      }
 
-      <div class="field">
-        <label for="username">Identifiant</label>
-        <div class="input-wrap">
-          <i class="bi bi-person"></i>
-          <input id="username" name="username" class="input" autocomplete="username" [(ngModel)]="username" placeholder="ex. amine" required />
-        </div>
-      </div>
-
-      <div class="field">
-        <label for="password">Mot de passe</label>
-        <div class="input-wrap">
-          <i class="bi bi-lock"></i>
-          <input
-            id="password"
-            name="password"
-            class="input pwd"
-            [type]="showPassword() ? 'text' : 'password'"
-            autocomplete="current-password"
-            [(ngModel)]="password"
-            placeholder="••••••••"
-            required
-          />
-          <button type="button" class="eye" (click)="showPassword.set(!showPassword())" [attr.aria-label]="showPassword() ? 'Masquer' : 'Afficher'">
-            <i class="bi" [class.bi-eye]="!showPassword()" [class.bi-eye-slash]="showPassword()"></i>
-          </button>
-        </div>
-      </div>
-
-      <button class="btn btn-primary submit" type="submit" [disabled]="loading() || !username.trim() || !password">
-        @if (loading()) {
-          <span class="spin"></span> Connexion…
-        } @else {
-          Se connecter <i class="bi bi-arrow-right"></i>
-        }
+      <button class="btn btn-primary submit" type="button" (click)="signIn()" [disabled]="auth.unavailable()">
+        <i class="bi bi-shield-check"></i> Se connecter avec Keycloak <i class="bi bi-arrow-right"></i>
       </button>
 
       <div class="demo">
         <span class="section-label">Comptes de démonstration</span>
         <div class="demo-list">
           @for (d of demoAccounts; track d.username) {
-            <button type="button" class="demo-btn" (click)="fill(d)">
+            <div class="demo-btn">
               <i class="bi" [class]="d.icon"></i>
               <span>
                 <strong>{{ d.label }}</strong>
                 <small>{{ d.username }} / {{ d.password }}</small>
               </span>
-            </button>
+            </div>
           }
         </div>
       </div>
-    </form>
+    </div>
   </main>
 </div>

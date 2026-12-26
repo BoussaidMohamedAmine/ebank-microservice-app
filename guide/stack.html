@@ -29,6 +29,9 @@
       <tr><td>Bootstrap Icons</td><td>1.13</td><td>Seule librairie UI conservée (le CSS est maison)</td></tr>
       <tr><td>PostgreSQL</td><td><span class="badge">17</span></td><td>Image <code>postgres:17-alpine</code> (étape 9)</td></tr>
       <tr><td>Spring Security</td><td>7.1</td><td>Fournie par Spring Boot 4.1 (étape 11)</td></tr>
+      <tr><td>Keycloak</td><td><span class="badge">26.8.4</span></td><td>Image <code>quay.io/keycloak/keycloak</code>, client <code>keycloak-js</code> 26.2.5 (étape 13)</td></tr>
+      <tr><td>Apache Kafka</td><td><span class="badge">4.3.2</span></td><td>Image <code>apache/kafka</code>, mode KRaft (étape 15)</td></tr>
+      <tr><td>Zipkin</td><td>3</td><td>Image <code>openzipkin/zipkin</code> (étape 18)</td></tr>
     </tbody>
   </table>
 
@@ -131,24 +134,34 @@
     </tbody>
   </table>
 
-  <h3>auth-service <span class="badge">étape 11</span></h3>
+  <h3>credit-service <span class="badge">étape 14</span></h3>
   <table>
     <thead><tr><th>Dépendance</th><th>Rôle</th></tr></thead>
     <tbody>
-      <tr><td><code>spring-boot-starter-security-oauth2-resource-server</code></td><td>Spring Security + Nimbus JOSE : <strong>signer</strong> les tokens (<code>JwtEncoder</code>) et les <strong>vérifier</strong> (<code>JwtDecoder</code>), hachage BCrypt.</td></tr>
-      <tr><td><code>spring-boot-starter-webmvc</code>, <code>data-jpa</code>, <code>validation</code></td><td>API <code>/auth/login</code>, <code>/auth/users</code> ; table <code>app_users</code> ; validation des formulaires.</td></tr>
-      <tr><td><code>postgresql</code> + <code>h2</code> <span class="badge orange">runtime</span></td><td>PostgreSQL dans Docker, H2 en local.</td></tr>
-      <tr><td><code>spring-cloud-starter-netflix-eureka-client</code>, <code>actuator</code>, <code>lombok</code></td><td>Comme les autres services.</td></tr>
+      <tr><td><code>spring-boot-starter-webmvc</code>, <code>data-jpa</code>, <code>validation</code></td><td>API des demandes, tables <code>credit_request</code>, <code>outbox_event</code>, <code>telegram_link</code>.</td></tr>
+      <tr><td><code>spring-boot-starter-security-oauth2-resource-server</code></td><td>Vérification des jetons Keycloak, rôles CLIENT / CONSEILLER / BOT.</td></tr>
+      <tr><td><code>spring-boot-starter-kafka</code></td><td>Producteur Kafka (<code>KafkaTemplate</code>) et création des topics (étape 15).</td></tr>
+      <tr><td><code>spring-ai-starter-mcp-server-webmvc</code></td><td>Serveur MCP <code>/mcp</code> pour le bot (étape 16).</td></tr>
+      <tr><td><code>spring-boot-starter-zipkin</code></td><td>Traces Micrometer envoyées à Zipkin (étape 18).</td></tr>
+      <tr><td><code>postgresql</code> + <code>h2</code>, <code>eureka-client</code>, <code>actuator</code>, <code>lombok</code></td><td>Comme les autres services.</td></tr>
     </tbody>
   </table>
+
+  <h3>notification-service et reporting-service <span class="badge">étapes 15, 18</span></h3>
+  <p>Les mêmes dépendances que credit-service, sans le serveur MCP : <code>spring-boot-starter-kafka</code> pour les <code>@KafkaListener</code>, JPA pour les notifications, le journal d'audit et la vue du tableau de bord.</p>
+
+  <div class="callout">
+    <i class="bi bi-clock-history"></i>
+    <div><strong>auth-service (étape 11) a été supprimé</strong><p>Il a été remplacé par Keycloak à l'étape 13. Ses dépendances (signature HS256, BCrypt) ne sont plus utilisées.</p></div>
+  </div>
 
   <h3>Ajouts dans les services existants <span class="badge">étapes 9 à 11</span></h3>
   <table>
     <thead><tr><th>Dépendance</th><th>Services</th><th>Rôle</th></tr></thead>
     <tbody>
-      <tr><td><code>org.postgresql:postgresql</code> <span class="badge orange">runtime</span></td><td>customer, ebank, auth</td><td>Driver JDBC PostgreSQL (<a href="09-postgresql.html">étape 9</a>).</td></tr>
-      <tr><td><code>spring-boot-starter-validation</code></td><td>customer, ebank, auth</td><td><code>@Valid</code>, <code>@NotBlank</code>, <code>@Positive</code>, <code>@Email</code> (<a href="10-operations.html">étape 10</a>).</td></tr>
-      <tr><td><code>spring-boot-starter-security-oauth2-resource-server</code></td><td>customer, ebank, bot</td><td>Vérification des tokens JWT et règles d'accès par rôle (<a href="11-security-backend.html">étape 11</a>).</td></tr>
+      <tr><td><code>org.postgresql:postgresql</code> <span class="badge orange">runtime</span></td><td>customer, ebank, credit, notification, reporting</td><td>Driver JDBC PostgreSQL (<a href="09-postgresql.html">étape 9</a>).</td></tr>
+      <tr><td><code>spring-boot-starter-validation</code></td><td>customer, ebank, credit</td><td><code>@Valid</code>, <code>@NotBlank</code>, <code>@Positive</code>, <code>@Email</code> (<a href="10-operations.html">étape 10</a>).</td></tr>
+      <tr><td><code>spring-boot-starter-security-oauth2-resource-server</code></td><td>tous les services métier et le bot</td><td>Vérification des jetons Keycloak et règles d'accès par rôle (<a href="13-keycloak.html">étape 13</a>).</td></tr>
     </tbody>
   </table>
   <div class="callout warning">
@@ -183,6 +196,7 @@
         "@angular/platform-browser": "^22.2.0",
         "@angular/router": "^22.2.0",
         "bootstrap-icons": "^1.13.2",
+        "keycloak-js": "^26.2.5",
         "rxjs": "~7.8.0",
         "tslib": "^2.3.0"
       },

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scénarios de démonstration · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Scénarios de démonstration</h1>
+  <p class="lead">Les scénarios demandés par la consigne, pas à pas. Lancez d'abord la stack (<code>docker compose up -d --build</code>) et ouvrez http://localhost:8080.</p>
+
+  <table>
+    <thead><tr><th>Compte</th><th>Mot de passe</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>conseiller</code></td><td><code>conseiller123</code></td><td>CONSEILLER</td></tr>
+      <tr><td><code>amine</code>, <code>mohammed</code>, <code>yassine</code></td><td><code>1234</code></td><td>CLIENT</td></tr>
+    </tbody>
+  </table>
+
+  <h2>1. Deux dépôts du même client, traitement de la demande Telegram</h2>
+  <ol class="flow">
+    <li><span><code>amine</code> → Mes crédits → 50 000 MAD, 48 mois → Vérifier ma demande → Confirmer le dépôt. La référence s'affiche.</span></li>
+    <li><span>Carte Telegram → Lier mon Telegram → envoyer <code>/start CODE</code> au bot.</span></li>
+    <li><span>Sur Telegram : « je veux un crédit de 80000 sur 60 mois » → récapitulatif → ✅ Confirmer. La référence est renvoyée.</span></li>
+    <li><span>Mes crédits affiche les deux demandes (canaux Web et Telegram).</span></li>
+    <li><span><code>conseiller</code> → Demandes de crédit → demande Telegram → motif → Accepter.</span></li>
+    <li><span><code>amine</code> → Notifications : la décision et son motif. Sur Telegram : « où en sont mes demandes ? ».</span></li>
+  </ol>
+
+  <h2>2. Cloisonnement des rôles</h2>
+  <ul>
+    <li><code>mohammed</code> : Mes crédits est vide, et la référence d'Amine renvoie 403.</li>
+    <li>Un client sur <code>/credit-requests</code> est redirigé vers son espace. Côté API, <code>/credits/stats</code>, <code>/credits/{ref}/decision</code> et <code>/dashboard/stats</code> renvoient 403.</li>
+    <li>Le conseiller qui tente <code>POST /credits</code> reçoit 403 : il ne dépose pas de demande.</li>
+  </ul>
+
+  <h2>3. Dépôt Telegram interrompu</h2>
+  <p>Demander un crédit au bot, puis ne pas confirmer (ou cliquer Annuler). Aucune demande n'apparaît, ni chez le conseiller, ni dans Mes crédits, et aucun événement n'est publié.</p>
+
+  <h2>4. Consommateur de notifications arrêté</h2>
+  <script type="text/x-code" data-lang="bash">
+docker compose stop notification-service
+# le conseiller décide une demande
+docker compose start notification-service
+# environ 1 min plus tard : la notification apparaît chez le client
+  </script>
+
+  <h2>5. Rejeu du même événement</h2>
+  <p>Conseiller → détail d'une demande traitée → Événements publiés → <strong>Rejouer</strong> sur <code>CREDIT_DECIDED</code>. Le compteur de rejeux augmente, mais le client a toujours une seule notification, et le journal d'audit et la vue Kafka ne changent pas.</p>
+
+  <h2>6. Panne de credit-service (observabilité)</h2>
+  <p>Voir l'étape <a href="18-extensions.html#simuler-une-panne">Simuler une panne</a>.</p>
+
+  <div class="callout tip">
+    <i class="bi bi-terminal"></i>
+    <div><strong>Résultats obtenus lors des tests</strong><p>Dépôt web : 201 et <code>CR-2026-000001</code>. Montant hors limites : 400. Autre client : 403. Client sur les stats ou la décision : 403. Sans jeton : 401. Seconde décision : 409. Rejeu ×2 : toujours 1 notification. Consommateur arrêté puis relancé : notification reçue. Dépôt via MCP : canal TELEGRAM. chatId non lié : refus.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

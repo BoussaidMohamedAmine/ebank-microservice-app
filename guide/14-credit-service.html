@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 14 · Credit Service · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Credit Service : les demandes de crédit</h1>
+  <p class="lead">Un nouveau micro-service, avec sa propre base <code>credit_db</code>, exposé par la gateway (<code>/CREDIT-SERVICE/**</code>). Il reçoit les demandes des deux canaux (web et Telegram), leur attribue une référence, et permet au conseiller de les accepter ou de les refuser avec un motif.</p>
+
+  <h2>Le cycle de vie d'une demande</h2>
+  <ol class="flow">
+    <li><span>Le client dépose un montant et une durée. La demande est créée avec le statut <code>PENDING</code> (« En attente ») et une référence <code>CR-2026-000001</code>.</span></li>
+    <li><span>Le conseiller la consulte dans son tableau de bord.</span></li>
+    <li><span>Il l'<strong>accepte</strong> ou la <strong>refuse</strong> avec un motif obligatoire. Le statut devient <code>ACCEPTED</code> ou <code>REJECTED</code>.</span></li>
+    <li><span>La décision est <strong>définitive</strong> : une seconde décision renvoie 409.</span></li>
+  </ol>
+
+  <ol class="steps">
+    <li>
+      <h3>Le projet</h3>
+      <p>Mêmes briques que les autres services (web, JPA, validation, resource server OAuth2, Eureka, PostgreSQL et H2), plus trois nouvelles : <code>spring-boot-starter-kafka</code> (événements), <code>spring-ai-starter-mcp-server-webmvc</code> (outils pour le bot) et <code>spring-boot-starter-zipkin</code> (traces). Port <strong>8085</strong>.</p>
+    </li>
+    <li>
+      <h3>Les entités</h3>
+      <table>
+        <thead><tr><th>Table</th><th>Contenu</th></tr></thead>
+        <tbody>
+          <tr><td><code>credit_request</code></td><td>Référence unique, client (id, identifiant, nom), montant, durée, canal <code>WEB</code>/<code>TELEGRAM</code>, statut, motif, décideur, dates, <code>@Version</code></td></tr>
+          <tr><td><code>outbox_event</code></td><td>Événements à publier sur Kafka (étape suivante)</td></tr>
+          <tr><td><code>telegram_link</code>, <code>telegram_link_code</code></td><td>Liaison d'une conversation Telegram à un client (étape 16)</td></tr>
+        </tbody>
+      </table>
+    </li>
+    <li>
+      <h3>Un seul point d'entrée pour les deux canaux</h3>
+      <p><code>CreditService.submit</code> est appelé par le contrôleur REST (canal WEB) et par l'outil MCP (canal TELEGRAM). Les règles sont donc les mêmes partout : montant de 1 000 à 2 000 000 MAD, durée de 6 à 360 mois, et un client identifié.</p>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../service/CreditService.java">
+public CreditRequestDto submit(Applicant applicant, Double amount, Integer durationMonths, Channel channel) {
+    if (applicant == null || applicant.customerId() == null) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Aucun client E-Bank n'est associé à cet utilisateur");
+    }
+    validate(amount, durationMonths);
+    CreditRequest credit = repository.save(CreditRequest.builder()
+            .customerId(applicant.customerId())
+            .customerUsername(applicant.username())
+            .customerName(applicant.name())
+            .amount(Math.round(amount * 100.0) / 100.0)
+            .durationMonths(durationMonths)
+            .channel(channel)
+            .status(CreditStatus.PENDING)
+            .createdAt(Instant.now())
+            .build());
+    // La référence s'appuie sur l'identifiant attribué par la base : unique et lisible
+    credit.setReference(String.format("CR-%d-%06d", Year.now(zone).getValue(), credit.getId()));
+    events.requested(credit);
+    return CreditRequestDto.of(credit);
+}
+      </script>
+      <div class="callout">
+        <i class="bi bi-person-check"></i>
+        <div><strong>L'identité vérifiée</strong><p>L'<code>Applicant</code> n'est jamais lu dans le corps de la requête. Sur le web, il vient du <strong>jeton Keycloak</strong> (<code>customerId</code>). Sur Telegram, il vient de la <strong>table de liaison</strong> <code>chatId → client</code>.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>La décision du conseiller</h3>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../service/CreditService.java">
+public CreditRequestDto decide(String reference, CreditStatus decision, String reason, String decidedBy) {
+    if (decision == CreditStatus.PENDING) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La décision doit être ACCEPTED ou REJECTED");
+    }
+    CreditRequest credit = find(reference);
+    if (credit.getStatus() != CreditStatus.PENDING) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "La demande " + reference + " a déjà été traitée (" + credit.getStatus() + ") : sa décision est définitive");
+    }
+    credit.setStatus(decision);
+    credit.setDecisionReason(reason.trim());
+    credit.setDecidedBy(decidedBy);
+    credit.setDecidedAt(Instant.now());
+    events.decided(credit);
+    return CreditRequestDto.of(credit);
+}
+      </script>
+      <p>Le champ <code>@Version</code> (verrou optimiste) protège le cas où deux conseillers décident en même temps : la seconde écriture échoue au lieu d'écraser la première.</p>
+    </li>
+    <li>
+      <h3>Les statistiques du tableau de bord</h3>
+      <p><code>GET /credits/stats?from&amp;to</code> compte les demandes en attente, acceptées et refusées (les deux canaux confondus) sur la période de dépôt. Il calcule aussi le <strong>délai moyen entre dépôt et décision</strong>, en secondes. Les dates <code>from</code>/<code>to</code> sont des jours, interprétés dans le fuseau <code>Africa/Casablanca</code>.</p>
+    </li>
+  </ol>
+
+  <h2>Les endpoints</h2>
+  <table>
+    <thead><tr><th>Méthode</th><th>Endpoint</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td>POST</td><td><code>/credits</code></td><td>CLIENT</td></tr>
+      <tr><td>GET</td><td><code>/credits/me</code></td><td>CLIENT</td></tr>
+      <tr><td>GET</td><td><code>/credits/{reference}</code></td><td>CLIENT (la sienne) ou CONSEILLER</td></tr>
+      <tr><td>GET</td><td><code>/credits?status&amp;channel&amp;from&amp;to</code>, <code>/credits/stats</code></td><td>CONSEILLER</td></tr>
+      <tr><td>POST</td><td><code>/credits/{reference}/decision</code></td><td>CONSEILLER</td></tr>
+      <tr><td>GET / POST</td><td><code>/credits/{reference}/events</code>, <code>/credits/events/{eventId}/replay</code></td><td>CONSEILLER</td></tr>
+    </tbody>
+  </table>
+
+  <script type="text/x-code" data-lang="bash" data-file="Tester">
+KC=http://localhost:8180/realms/ebank/protocol/openid-connect/token
+AMINE=$(curl -s $KC -d grant_type=password -d client_id=ebank-front -d username=amine -d password=1234 | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
+curl -s -X POST http://localhost:8080/api/CREDIT-SERVICE/credits -H "Authorization: Bearer $AMINE" \
+     -H "Content-Type: application/json" -d '{"amount":50000,"durationMonths":48}'
+# {"reference":"CR-2026-000001","channel":"WEB","status":"PENDING",...}
+  </script>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

@@ -40,21 +40,22 @@
     <li>
       <h4>Construire et démarrer</h4>
       <script type="text/x-code" data-lang="bash">docker compose up -d --build</script>
-      <p>Le premier build télécharge les dépendances Maven et npm (quelques minutes). Les suivants utilisent le cache.</p>
+      <p>Le premier build télécharge les dépendances Maven et npm, puis Keycloak prépare son serveur (au total, quelques minutes). Les suivants utilisent le cache.</p>
     </li>
     <li>
       <h4>Vérifier l'état des conteneurs</h4>
       <script type="text/x-code" data-lang="bash">docker compose ps</script>
-      <p>Tous les services Spring doivent être <code>healthy</code>. Attendez ensuite <strong>~30 secondes</strong> : le temps que chaque service s'enregistre dans Eureka et que la gateway rafraîchisse ses routes.</p>
+      <p>Tous les services doivent être <code>healthy</code>. customer-, ebank-service et le bot attendent que <strong>Keycloak</strong> soit prêt (1 à 3 min au premier démarrage). Attendez ensuite <strong>~30 secondes</strong> : le temps que chaque service s'enregistre dans Eureka et que la gateway rafraîchisse ses routes.</p>
     </li>
     <li>
       <h4>Ouvrir l'application et se connecter</h4>
-      <p>Front : <a href="http://localhost:8080">http://localhost:8080</a> · Eureka : <a href="http://localhost:8761">http://localhost:8761</a></p>
+      <p>Front : <a href="http://localhost:8080">http://localhost:8080</a> · Keycloak : <a href="http://localhost:8180">http://localhost:8180</a> (console <code>admin</code> / <code>admin</code>) · Eureka : <a href="http://localhost:8761">http://localhost:8761</a> · Zipkin : <a href="http://localhost:9411">http://localhost:9411</a></p>
+      <p>« Se connecter avec Keycloak » ouvre la page de connexion de Keycloak :</p>
       <table>
         <thead><tr><th>Identifiant</th><th>Mot de passe</th><th>Espace</th></tr></thead>
         <tbody>
-          <tr><td><code>admin</code></td><td><code>admin123</code></td><td>Administrateur : consultation des clients, comptes et opérations, création de clients</td></tr>
-          <tr><td><code>amine</code> (ou <code>mohammed</code>, <code>yassine</code>)</td><td><code>1234</code></td><td>Client : ses comptes, ses opérations, crédit / débit / virement</td></tr>
+          <tr><td><code>conseiller</code> (ou <code>admin</code> / <code>admin123</code>)</td><td><code>conseiller123</code></td><td>Conseiller : demandes de crédit et tableau de bord, consultation des clients, comptes et opérations</td></tr>
+          <tr><td><code>amine</code> (ou <code>mohammed</code>, <code>yassine</code>)</td><td><code>1234</code></td><td>Client : ses comptes et opérations, ses demandes de crédit, ses notifications</td></tr>
         </tbody>
       </table>
     </li>
@@ -66,7 +67,7 @@
   </div>
 
   <h2>Option B — Sans Docker</h2>
-  <p>Chaque micro-service est un projet Maven indépendant avec son propre wrapper <code>mvnw</code>. Sans Docker, les services utilisent automatiquement <strong>H2 en mémoire</strong> (pas besoin de PostgreSQL). Ouvrez <strong>un terminal par service</strong> et respectez l'ordre :</p>
+  <p>Chaque micro-service est un projet Maven indépendant avec son propre wrapper <code>mvnw</code>. Sans Docker, les services utilisent automatiquement <strong>H2 en mémoire</strong>. Keycloak et Kafka restent nécessaires : lancez-les avec <code>docker compose up -d postgres db-init keycloak kafka zipkin</code> (joignables sur <code>localhost:8180</code> et <code>localhost:29092</code>). Ouvrez <strong>un terminal par service</strong> et respectez l'ordre :</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>#</th><th>Service</th><th>Port</th><th>Pourquoi cet ordre</th></tr></thead>
@@ -74,8 +75,8 @@
         <tr><td>1</td><td><code>discovery-service</code></td><td>8761</td><td>L'annuaire doit exister avant que les autres s'y enregistrent</td></tr>
         <tr><td>2</td><td><code>customer-service</code></td><td>8082</td><td>Utilisé par ebank-service (Feign) et par l'agent (MCP)</td></tr>
         <tr><td>3</td><td><code>ebank-service</code></td><td>8083</td><td>Crée ses comptes de démo en appelant customer-service</td></tr>
-        <tr><td>4</td><td><code>auth-service</code></td><td>8084</td><td>Connexion et tokens (indépendant des autres)</td></tr>
-        <tr><td>5</td><td><code>ebank-bot</code></td><td>8050</td><td>Se connecte aux serveurs MCP des deux services au démarrage</td></tr>
+        <tr><td>4</td><td><code>credit-service</code>, <code>notification-service</code>, <code>reporting-service</code></td><td>8085, 8086, 8087</td><td>Crédit et consommateurs Kafka</td></tr>
+        <tr><td>5</td><td><code>ebank-bot</code></td><td>8050</td><td>Se connecte aux serveurs MCP au démarrage</td></tr>
         <tr><td>6</td><td><code>gateway-service</code></td><td>9999</td><td>Construit ses routes à partir des services déjà enregistrés</td></tr>
       </tbody>
     </table>
@@ -86,7 +87,7 @@
         cd discovery-service ; .\mvnw.cmd spring-boot:run
         cd customer-service  ; .\mvnw.cmd spring-boot:run
         cd ebank-service     ; .\mvnw.cmd spring-boot:run
-        cd auth-service      ; .\mvnw.cmd spring-boot:run
+        cd credit-service    ; .\mvnw.cmd spring-boot:run   # puis notification-service, reporting-service
         cd ebank-bot         ; .\mvnw.cmd spring-boot:run
         cd gateway-service   ; .\mvnw.cmd spring-boot:run
       </script>
@@ -96,7 +97,7 @@
         cd discovery-service && ./mvnw spring-boot:run
         cd customer-service  && ./mvnw spring-boot:run
         cd ebank-service     && ./mvnw spring-boot:run
-        cd auth-service      && ./mvnw spring-boot:run
+        cd credit-service    && ./mvnw spring-boot:run   # puis notification-service, reporting-service
         cd ebank-bot         && ./mvnw spring-boot:run
         cd gateway-service   && ./mvnw spring-boot:run
       </script>
@@ -110,11 +111,12 @@
   </script>
 
   <h2>Vérifier que tout fonctionne</h2>
-  <p>Depuis l'ajout de l'authentification, l'API exige un token. Le plus simple est d'utiliser l'interface ; en ligne de commande :</p>
+  <p>L'API exige un jeton Keycloak. Le plus simple est d'utiliser l'interface. En ligne de commande, on demande le jeton directement à Keycloak :</p>
   <script type="text/x-code" data-lang="bash">
     G=http://localhost:9999
-    ADMIN=$(curl -s -X POST $G/AUTH-SERVICE/auth/login -H "Content-Type: application/json" \
-            -d '{"username":"admin","password":"admin123"}' | sed 's/.*"accessToken":"\([^"]*\)".*/\1/')
+    KC=http://localhost:8180/realms/ebank/protocol/openid-connect/token
+    ADMIN=$(curl -s $KC -d grant_type=password -d client_id=ebank-front \
+            -d username=conseiller -d password=conseiller123 | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
 
     curl -H "Authorization: Bearer $ADMIN" $G/CUSTOMER-SERVICE/customers     # Mohammed, Amine, Yassine
     curl -H "Authorization: Bearer $ADMIN" $G/EBANK-SERVICE/accounts         # 12 comptes
@@ -124,7 +126,7 @@
     <table>
       <thead><tr><th>URL</th><th>Résultat attendu</th></tr></thead>
       <tbody>
-        <tr><td><a href="http://localhost:8761">localhost:8761</a></td><td>Eureka avec AUTH-SERVICE, CUSTOMER-SERVICE, EBANK-SERVICE, EBANK-BOT, GATEWAY-SERVICE</td></tr>
+        <tr><td><a href="http://localhost:8761">localhost:8761</a></td><td>Eureka avec CUSTOMER-SERVICE, EBANK-SERVICE, CREDIT-SERVICE, NOTIFICATION-SERVICE, REPORTING-SERVICE, EBANK-BOT, GATEWAY-SERVICE</td></tr>
         <tr><td><code>localhost:9999/EBANK-SERVICE/accounts</code> sans token</td><td><strong>401</strong> : la sécurité est active</td></tr>
         <tr><td><code>localhost:8083/swagger-ui.html</code></td><td>Documentation Swagger de ebank-service</td></tr>
         <tr><td><code>docker compose exec postgres psql -U ebank -d ebank_db -c "select count(*) from bank_account;"</code></td><td>12 (Docker uniquement)</td></tr>

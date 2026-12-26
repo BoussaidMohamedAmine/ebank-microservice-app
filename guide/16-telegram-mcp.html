@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 16 · Dépôt via Telegram et MCP · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Dépôt d'une demande via Telegram et MCP</h1>
+  <p class="lead">Le client peut déposer sa demande en conversant avec le bot Telegram. L'agent IA recueille le montant et la durée, affiche un récapitulatif et attend une <strong>confirmation explicite</strong>. Ensuite seulement, il appelle l'outil MCP <code>submitCreditRequest</code> de credit-service, qui renvoie la référence.</p>
+
+  <h2>Le déroulé complet</h2>
+  <ol class="flow">
+    <li><span><strong>Liaison</strong> : dans Angular (session Keycloak), le client génère un code (8 caractères, valable 10 minutes) et envoie <code>/start CODE</code> au bot.</span></li>
+    <li><span>Le bot appelle l'outil MCP <code>linkTelegramAccount(code, chatId)</code>. credit-service rattache le <code>chatId</code> au client <strong>qui a généré le code</strong>.</span></li>
+    <li><span>« Je veux un crédit de 80 000 sur 5 ans ». L'agent (Spring AI) appelle l'outil <strong>local</strong> <code>prepareCreditRequest(80000, 60)</code>, qui ne fait que préparer un brouillon en mémoire.</span></li>
+    <li><span>Le bot envoie le récapitulatif avec deux boutons : <strong>✅ Confirmer</strong> et <strong>✖ Annuler</strong>.</span></li>
+    <li><span>Clic sur Confirmer : le code (et non le LLM) appelle l'outil MCP <code>submitCreditRequest(chatId, 80000, 60)</code> avec un jeton Keycloak du rôle <code>BOT</code>.</span></li>
+    <li><span>credit-service résout le <code>chatId</code> en client, applique les mêmes règles que pour le web, et renvoie la référence <code>CR-2026-000003</code>. Le bot l'affiche.</span></li>
+  </ol>
+
+  <ol class="steps">
+    <li>
+      <h3>Le serveur MCP de credit-service</h3>
+      <p>Quatre outils <code>@McpTool</code> : <code>linkTelegramAccount</code>, <code>getTelegramIdentity</code>, <code>submitCreditRequest</code> et <code>listMyCreditRequests</code>. Ils prennent tous le <code>chatId</code> en paramètre et n'acceptent <strong>jamais</strong> un <code>customerId</code>, car l'identité vient de la table de liaison.</p>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../mcp/CreditMcpTools.java">
+public CreditRequestDto submitCreditRequest(
+        @McpToolParam(description = "identifiant de la conversation Telegram liée") Long chatId,
+        @McpToolParam(description = "montant demandé en MAD") Double amount,
+        @McpToolParam(description = "durée du crédit en mois") Integer durationMonths) {
+    return credits.submit(applicant(chatId), amount, durationMonths, Channel.TELEGRAM);
+}
+      </script>
+      <p>L'endpoint <code>/mcp</code> exige le rôle <code>BOT</code> : un jeton client y reçoit 403, et un appel sans jeton reçoit 401.</p>
+    </li>
+    <li>
+      <h3>Le client MCP du bot</h3>
+      <p><code>CreditMcpGateway</code> ouvre une connexion MCP (streamable HTTP) pour chaque appel. Elle ajoute le jeton de service et l'en-tête de trace <code>traceparent</code> (voir l'étape 18).</p>
+      <script type="text/x-code" data-lang="java" data-file="ebank-bot/.../credit/CreditMcpGateway.java">
+.httpRequestCustomizer((builder, method, uri, body, context) -> {
+    builder.header("Authorization", "Bearer " + tokens.token());
+    // Propagation du contexte de trace (en-tête W3C traceparent)
+    if (tracer.currentSpan() != null) {
+        propagator.inject(tracer.currentSpan().context(), builder, (b, k, v) -> b.header(k, v));
+    }
+})
+      </script>
+    </li>
+    <li>
+      <h3>Un agent Telegram sans pouvoir d'écriture</h3>
+      <p><code>TelegramCreditAgent</code> est un <code>ChatClient</code> distinct de l'assistant conseiller. Il ne dispose que de deux outils locaux et d'<strong>aucun</strong> outil d'administration (liste des clients, comptes…). Le <code>chatId</code> lui est passé par <code>toolContext</code>, donc le modèle ne peut pas le choisir.</p>
+      <script type="text/x-code" data-lang="java" data-file="ebank-bot/.../credit/TelegramCreditTools.java">
+@Tool(description = """
+        Prépare le récapitulatif d'une demande de crédit quand le client a donné le montant ET la durée.
+        N'enregistre PAS la demande : le client devra confirmer avec le bouton « Confirmer ».
+        Convertir la durée en mois (ex. 2 ans = 24 mois).""")
+public String prepareCreditRequest(
+        @ToolParam(description = "montant demandé en dirhams (MAD), entre 1000 et 2000000") double amount,
+        @ToolParam(description = "durée du crédit en MOIS, entre 6 et 360") int durationMonths,
+        ToolContext context) {
+    ...
+    drafts.put(chatId(context), amount, durationMonths);
+    return "Récapitulatif préparé et affiché au client avec les boutons Confirmer / Annuler. "
+            + "La demande N'EST PAS encore enregistrée : invite le client à vérifier puis à cliquer sur « Confirmer ».";
+}
+      </script>
+    </li>
+    <li>
+      <h3>La confirmation est vérifiée par le code</h3>
+      <p>Un LLM peut se tromper ou « croire » que l'utilisateur a confirmé. La création est donc déclenchée uniquement par le bouton (ou le mot « confirmer »), dans <code>TelegramBot</code> :</p>
+      <script type="text/x-code" data-lang="java" data-file="ebank-bot/.../telegram/TelegramBot.java">
+private void confirm(long chatId, String draftId) throws TelegramApiException {
+    Optional<Draft> draft = drafts.take(chatId, draftId);
+    if (draft.isEmpty()) {
+        send(chatId, "Ce récapitulatif a expiré ou a déjà été traité. Indiquez à nouveau le montant et la durée.");
+        return;
+    }
+    Draft d = draft.get();
+    try {
+        // Appel de l'outil MCP : la demande est enregistrée et rattachée au client lié à cette conversation
+        JsonNode created = credit.submitCreditRequest(chatId, d.amount(), d.durationMonths());
+        send(chatId, "✅ Demande enregistrée !\n\nRéférence : " + created.path("reference").asString() + ...);
+    } catch (CreditToolException e) {
+        send(chatId, "❌ Demande refusée : " + e.getMessage());
+    } catch (CreditServiceUnavailableException e) {
+        // Réponse non reçue : la demande a pu être créée, on invite le client à vérifier avant de recommencer
+        send(chatId, e.outcomeUnknown() ? uncertain(e)
+                : unavailable(e) + "\n\nVotre demande n'a PAS été enregistrée.");
+    }
+}
+      </script>
+      <div class="callout tip">
+        <i class="bi bi-check-circle"></i>
+        <div><strong>Échange interrompu = rien de créé</strong><p>Tant que l'utilisateur n'a pas confirmé, il n'existe qu'un brouillon en mémoire dans le bot. Ce brouillon expire au bout de 10 minutes, et <em>Annuler</em> le supprime. Aucune ligne n'est écrite en base et aucun événement n'est publié sur Kafka.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Configuration</h3>
+      <script type="text/x-code" data-lang="ini" data-file=".env">
+TELEGRAM_TOKEN=<token donné par @BotFather>
+TELEGRAM_BOT_USERNAME=MonEbankBot     # sert à construire le lien t.me/MonEbankBot?start=CODE
+      </script>
+    </li>
+  </ol>
+
+  <h2>Tester sans Telegram</h2>
+  <p>On peut jouer le rôle du bot avec curl : obtenir un jeton <code>BOT</code>, ouvrir une session MCP, puis appeler les outils.</p>
+  <script type="text/x-code" data-lang="bash" data-file="Simulation du bot">
+BOT=$(curl -s $KC -d grant_type=client_credentials -d client_id=ebank-bot -d client_secret=ebank-bot-secret-change-me | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
+A='Accept: application/json, text/event-stream'
+# 1. initialize -> en-tête Mcp-Session-Id
+curl -s -D - -X POST http://localhost:8085/mcp -H "Authorization: Bearer $BOT" -H "$A" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}'
+# 2. tools/call
+curl -s -X POST http://localhost:8085/mcp -H "Authorization: Bearer $BOT" -H "$A" -H 'Content-Type: application/json' -H "Mcp-Session-Id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submitCreditRequest","arguments":{"chatId":999001,"amount":80000,"durationMonths":60}}}'
+  </script>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

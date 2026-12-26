@@ -81,18 +81,18 @@
   <p><strong>Symptôme</strong> : <code>bundle initial exceeded maximum budget</code> ou <code>chat.css exceeded maximum budget</code>.</p>
   <p><strong>Solution</strong> : ce ne sont que des avertissements. Le bundle est passé sous 500 kB en retirant Bootstrap ; les styles partagés ont été déplacés dans <code>styles.css</code> et le seuil par composant porté à 6 kB dans <code>angular.json</code>. Quand les nouveaux écrans ont fait remonter le bundle à 527 kB, le chargement à la demande des pages (<code>loadComponent</code>, <a href="12-security-frontend.html">étape 12</a>) l'a ramené à 396 kB.</p>
 
-  <h2>401 sur tous les appels après l'étape 11</h2>
+  <h2>401 sur tous les appels</h2>
   <p><strong>Symptôme</strong> : <code>curl http://localhost:9999/EBANK-SERVICE/accounts</code> répond 401 alors que tout marchait avant.</p>
-  <p><strong>Cause</strong> : c'est voulu. Avec Spring Security, chaque endpoint exige un token.</p>
-  <p><strong>Solution</strong> : se connecter d'abord (<code>POST /AUTH-SERVICE/auth/login</code>) puis envoyer <code>Authorization: Bearer &lt;token&gt;</code>. Voir <a href="api-reference.html#authentification">Référence API</a>.</p>
+  <p><strong>Cause</strong> : c'est voulu. Avec Spring Security, chaque endpoint exige un jeton. Si un jeton est envoyé et refusé, son émetteur (<code>iss</code>) ne fait probablement pas partie de <code>KEYCLOAK_ISSUERS</code>.</p>
+  <p><strong>Solution</strong> : obtenir un jeton auprès de Keycloak (<code>http://localhost:8180/realms/ebank/protocol/openid-connect/token</code>) puis envoyer <code>Authorization: Bearer &lt;token&gt;</code>. Voir <a href="api-reference.html#authentification">Référence API</a>.</p>
 
   <h2>403 « Accès refusé »</h2>
   <p><strong>Cause</strong> : le token est valide, mais le rôle ne convient pas (un client qui appelle <code>/accounts</code>) ou la donnée appartient à un autre client.</p>
-  <p><strong>Solution</strong> : utiliser un compte administrateur, ou les endpoints <code>/me/accounts</code> et <code>/me/operations</code> pour un client.</p>
+  <p><strong>Solution</strong> : utiliser un compte conseiller, ou les endpoints <code>/me/accounts</code> et <code>/me/operations</code> pour un client.</p>
 
   <h2>Déconnecté sans raison dans le front</h2>
-  <p><strong>Cause</strong> : le token a expiré (8 h) ou a été signé avec un autre secret (par exemple après avoir changé <code>JWT_SECRET</code>). Le service répond 401, l'intercepteur Angular déconnecte et affiche « Votre session a expiré ».</p>
-  <p><strong>Solution</strong> : se reconnecter. Vérifier que <code>JWT_SECRET</code> est <strong>identique</strong> dans tous les services.</p>
+  <p><strong>Cause</strong> : la session Keycloak a expiré (inactivité d'une heure) et le jeton n'a pas pu être rafraîchi. Sur un 401, l'intercepteur renvoie vers la page de connexion Keycloak.</p>
+  <p><strong>Solution</strong> : se reconnecter. Si la page de connexion annonce « Keycloak injoignable », vérifier <code>docker compose ps keycloak</code>.</p>
 
   <h2>500 « Connection refused » après avoir recréé un conteneur</h2>
   <p><strong>Symptôme</strong> : après <code>docker compose up -d --build ebank-service</code>, la gateway renvoie 500 ; ses logs montrent <code>Connection refused: ebank-service/172.25.0.7:8083</code> alors que le conteneur a désormais une autre IP.</p>
@@ -123,8 +123,23 @@
   <p><strong>Solution</strong> : mettre le JSON dans un fichier UTF-8 et l'envoyer avec <code>--data-binary @body.json</code>. Le navigateur, lui, envoie toujours de l'UTF-8 correct.</p>
 
   <h2>« Client créé, mais l'accès n'a pas pu être créé »</h2>
-  <p><strong>Cause</strong> : la fiche a été créée dans <code>customer-service</code>, mais <code>auth-service</code> a refusé les identifiants (le plus souvent 409 : identifiant déjà utilisé).</p>
+  <p><strong>Cause</strong> : la fiche a été créée dans <code>customer-service</code>, mais Keycloak a refusé l'utilisateur (le plus souvent 409 : identifiant ou e-mail déjà utilisé).</p>
   <p><strong>Solution</strong> : la fenêtre reste ouverte avec l'erreur ; choisir un autre identifiant. La fiche n'est pas perdue.</p>
+
+  <h2>401 de l'API d'administration Keycloak (création d'accès)</h2>
+  <p><strong>Symptôme</strong> : « Nouveau client » → erreur 502, et customer-service reçoit 401 de Keycloak alors que son compte de service a <code>manage-users</code>.</p>
+  <p><strong>Cause</strong> : depuis Keycloak 26.8, l'API d'administration exige l'audience ajoutée par le scope <code>kc-admin-api</code>.</p>
+  <p><strong>Solution</strong> (déjà en place) : <code>"defaultClientScopes": [..., "kc-admin-api"]</code> sur le client <code>customer-service</code> du realm. Sur un Keycloak déjà initialisé, ajoutez le scope au client dans la console (Clients → customer-service → Client scopes), puis redémarrez customer-service : son jeton est en cache.</p>
+
+  <h2>Keycloak reste « starting » longtemps</h2>
+  <p>Au premier démarrage, Keycloak compile son serveur (environ 80 s) puis crée son schéma. customer-service, ebank-service et le bot attendent qu'il soit <code>healthy</code>. Le healthcheck tolère environ 12 minutes, et les démarrages suivants sont bien plus rapides.</p>
+
+  <h2>Aucune notification après une décision</h2>
+  <p><strong>Vérifier</strong> : <code>GET /CREDIT-SERVICE/credits/{ref}/events</code>. Si <code>publishedAt</code> est vide, Kafka est injoignable et le relais réessaiera. S'il est rempli, consultez <code>docker compose logs notification-service</code> : soit le consommateur est arrêté (il rattrapera son retard au redémarrage), soit le message « doublon ignoré » indique un rejeu.</p>
+
+  <h2>Le message d'erreur n'arrive pas au front (Spring Boot 4)</h2>
+  <p><strong>Cause</strong> : la propriété <code>server.error.include-message</code> a été renommée en <code>spring.web.error.include-message</code> dans Spring Boot 4. Avec l'ancien nom, la réponse d'erreur ne contient plus le champ <code>message</code>.</p>
+  <p><strong>Solution</strong> : <code>spring.web.error.include-message=always</code>.</p>
 
   <h2>git push ne fait rien</h2>
   <p><strong>Symptôme</strong> : <code>git push -u origin main</code> ne renvoie aucun message (un push réussi affiche toujours au moins <em>Everything up-to-date</em>).</p>

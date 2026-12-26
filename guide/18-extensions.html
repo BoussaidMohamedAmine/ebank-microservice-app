@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 18 · Extensions : audit, vue Kafka, suivi, observabilité · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Extensions : audit, vue Kafka, suivi Telegram, observabilité</h1>
+  <p class="lead">Les quatre extensions proposées sont réalisées. Les deux premières tiennent dans un seul service, <code>reporting-service</code> (port 8087, base <code>reporting_db</code>). Il possède deux groupes de consommateurs indépendants.</p>
+
+  <h2>Journal d'audit</h2>
+  <p>Le groupe <code>audit-journal</code> écoute les deux topics. Pour chaque événement, il enregistre une ligne <code>AuditEntry</code> : type, référence, statut, motif, décideur, date de l'événement, date de réception, ainsi que la <strong>partition et l'offset Kafka</strong>. L'<code>eventId</code> est unique, donc un rejeu n'ajoute pas de ligne.</p>
+  <script type="text/x-code" data-lang="bash">
+curl -s http://localhost:8080/api/REPORTING-SERVICE/audit/CR-2026-000001 -H "Authorization: Bearer $CONS"
+# [{"eventType":"CREDIT_REQUESTED",...,"kafkaPartition":0,"kafkaOffset":0},
+#  {"eventType":"CREDIT_DECIDED","status":"ACCEPTED","decidedBy":"conseiller",...}]
+  </script>
+
+  <h2>Tableau de bord alimenté par Kafka</h2>
+  <p>Le groupe <code>dashboard-view</code> maintient une <strong>vue de lecture</strong> (<code>CreditView</code>) construite <em>uniquement</em> à partir des événements. Il ne fait aucun appel à credit-service. La table <code>ProcessedEvent</code> garantit qu'un même événement n'est appliqué qu'une fois, dans la même transaction que la mise à jour de la vue. <code>GET /dashboard/stats</code> renvoie les mêmes indicateurs que credit-service, plus le nombre d'événements traités et la date du dernier.</p>
+  <div class="callout">
+    <i class="bi bi-lightbulb"></i>
+    <div><strong>Pourquoi c'est intéressant</strong><p>C'est le principe du CQRS : un service peut reconstruire ses propres données à partir du flux d'événements. Le badge « Concorde avec la base crédit » montre que la projection est cohérente. Il passe brièvement à « En cours de synchronisation » juste après une décision.</p></div>
+  </div>
+
+  <h2>Suivi du statut sur Telegram</h2>
+  <p>« Où en sont mes demandes ? » : l'agent appelle l'outil local <code>listMyCreditRequests</code>, qui appelle l'outil MCP du même nom. Seules les demandes du client <strong>lié à cette conversation</strong> sont renvoyées, avec leur statut et le motif de décision.</p>
+
+  <h2>Observabilité : traces et panne simulée</h2>
+  <ol class="steps">
+    <li>
+      <h3>Micrometer Tracing et Zipkin</h3>
+      <p>Chaque service ajoute <code>spring-boot-starter-zipkin</code>. Toutes les requêtes sont tracées (<code>sampling.probability=1.0</code>), et les envois Kafka aussi (<code>spring.kafka.template.observation-enabled=true</code>).</p>
+      <script type="text/x-code" data-lang="ini">
+management.tracing.sampling.probability=1.0
+management.tracing.export.zipkin.endpoint=${ZIPKIN_URL:http://localhost:9411/api/v2/spans}
+      </script>
+    </li>
+    <li>
+      <h3>De Telegram à credit-service</h3>
+      <p>Le bot ouvre un span <code>mcp submitCreditRequest</code> et injecte l'en-tête <code>traceparent</code> dans la requête MCP (étape 16). credit-service poursuit la même trace. Dans Zipkin (http://localhost:9411), on voit donc l'enchaînement <em>ebank-bot → credit-service (http post /mcp)</em>. L'envoi vers Kafka est fait ensuite par le relais de l'outbox, hors de la requête : il apparaît dans une trace séparée (<em>credit.requested send</em>).</p>
+    </li>
+    <li>
+      <h3>Simuler une panne</h3>
+      <script type="text/x-code" data-lang="bash">
+docker compose stop credit-service
+# Sur Telegram : confirmer une demande
+#   ⚠️ Le service de crédit est momentanément indisponible… Numéro d'incident : 6b2e44c2…
+#   Votre demande n'a PAS été enregistrée.
+docker compose start credit-service
+      </script>
+      <p>Le numéro d'incident est le <strong>traceId</strong>. En le collant dans la recherche de Zipkin, on retrouve le span du bot en erreur et la cause (connexion refusée). Le client reçoit un message clair, et le support dispose d'une piste précise.</p>
+    </li>
+  </ol>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

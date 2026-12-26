@@ -14,6 +14,10 @@
 <main class="doc">
   <h1>Authentification JWT (back-end)</h1>
   <p class="lead">Ajouter une connexion, deux rôles (administrateur et client) et des règles d'accès vérifiées par chaque micro-service, grâce à un nouveau service <code>auth-service</code> et aux tokens JWT.</p>
+  <div class="callout warning">
+    <i class="bi bi-arrow-repeat"></i>
+    <div><strong>Évolutions ultérieures</strong><p>Cette étape décrit la première version de la sécurité. <code>auth-service</code> et le secret partagé HS256 ont ensuite été <strong>remplacés par Keycloak</strong> (OIDC, RS256, JWKS), et le rôle ADMIN est devenu CONSEILLER : voir l'<a href="13-keycloak.html">étape 13</a>.</p></div>
+  </div>
 
   <h2>Les règles à mettre en place</h2>
   <table>
@@ -460,7 +464,7 @@
       </ul>
       <div class="callout warning">
         <i class="bi bi-diagram-3"></i>
-        <div><strong>Les endpoints /mcp restent publics</strong><p>L'agent appelle <code>/mcp</code> sans token d'utilisateur. C'est acceptable dans le réseau interne Docker, mais en production il faudrait ne pas publier les ports des services (seuls la gateway et le front exposés) ou protéger <code>/mcp</code> par un token de service.</p></div>
+        <div><strong>Les endpoints /mcp restent publics à cette étape</strong><p>L'agent appelle <code>/mcp</code> sans token d'utilisateur. C'est acceptable dans le réseau interne Docker, mais en production il faudrait ne pas publier les ports des services (seuls la gateway et le front exposés) ou protéger <code>/mcp</code> par un token de service. C'est fait depuis l'<a href="13-keycloak.html">étape 13</a> : <code>/mcp</code> exige le rôle <code>BOT</code> dans les trois services.</p></div>
       </div>
     </li>
   </ol>

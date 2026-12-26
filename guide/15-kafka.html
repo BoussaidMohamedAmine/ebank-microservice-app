@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 15 · Kafka, outbox et notifications · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Kafka : événements, outbox et notifications</h1>
+  <p class="lead">Chaque dépôt et chaque décision produisent un événement Kafka, publié <strong>après</strong> l'enregistrement en base et ayant pour clé la référence de la demande. <code>notification-service</code> consomme les décisions et crée une notification pour le client, une seule par événement, même si l'événement est reçu plusieurs fois.</p>
+
+  <h2>Les notions</h2>
+  <table>
+    <thead><tr><th>Notion</th><th>Dans le projet</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Topic</strong></td><td><code>credit.requested</code> (dépôts) et <code>credit.decided</code> (décisions), 3 partitions chacun</td></tr>
+      <tr><td><strong>Clé</strong></td><td>La référence (<code>CR-2026-000001</code>). Tous les événements d'une demande vont dans la même partition, donc dans l'ordre</td></tr>
+      <tr><td><strong>Groupe de consommateurs</strong></td><td><code>notification-service</code>, <code>audit-journal</code>, <code>dashboard-view</code>. Chaque groupe reçoit tous les messages et mémorise son offset</td></tr>
+      <tr><td><strong>Offset</strong></td><td>Position du consommateur. Après un arrêt, il reprend là où il s'était arrêté</td></tr>
+    </tbody>
+  </table>
+
+  <ol class="steps">
+    <li>
+      <h3>Le broker en mode KRaft</h3>
+      <p>Un seul nœud <code>apache/kafka:4.3.2</code>, sans ZooKeeper. Deux <em>listeners</em> : <code>kafka:9092</code> pour les conteneurs et <code>localhost:29092</code> pour la machine hôte (services lancés hors Docker).</p>
+      <script type="text/x-code" data-lang="yaml" data-file="docker-compose.yml (extrait)">
+kafka:
+  image: apache/kafka:4.3.2
+  environment:
+    KAFKA_NODE_ID: 1
+    KAFKA_PROCESS_ROLES: broker,controller
+    KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+    # Les conteneurs utilisent kafka:9092 ; un service lancé hors Docker utilise localhost:29092
+    KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+    KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+    KAFKA_NUM_PARTITIONS: 3
+    ...
+  ports: ["29092:29092"]
+      </script>
+      <script type="text/x-code" data-lang="ini" data-file="credit-service/src/main/resources/application.properties">
+spring.kafka.bootstrap-servers=${KAFKA_BOOTSTRAP:localhost:29092}
+spring.kafka.producer.acks=all
+spring.kafka.producer.properties.enable.idempotence=true
+spring.kafka.template.observation-enabled=true
+app.topics.requested=credit.requested
+app.topics.decided=credit.decided
+      </script>
+    </li>
+    <li>
+      <h3>Publier après la sauvegarde : le transactional outbox</h3>
+      <p>Si l'on appelait <code>kafkaTemplate.send</code> au milieu de la transaction, un <em>rollback</em> laisserait un événement sans demande. Inversement, une panne de Kafka après le <em>commit</em> perdrait l'événement. La solution : écrire l'événement dans la table <code>outbox_event</code>, <strong>dans la même transaction</strong> que la demande.</p>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../events/CreditEventPublisher.java">
+/**
+ * Enregistre l'événement dans l'outbox, dans la transaction de la demande.
+ * Rien n'est envoyé à Kafka ici : c'est OutboxRelay qui publie, une fois la transaction validée.
+ */
+@Transactional(propagation = Propagation.MANDATORY)
+public void requested(CreditRequest c) {
+    save(CreditEvent.REQUESTED, requestedTopic, c);
+}
+      </script>
+      <p>Un relais planifié lit ensuite les événements non publiés, les envoie (clé = référence), attend l'accusé de réception, puis les marque publiés :</p>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../events/OutboxRelay.java">
+@Scheduled(fixedDelayString = "${app.outbox.delay-ms:1000}")
+@Transactional
+public void publishPending() {
+    List<OutboxEvent> pending = outbox.findByPublishedAtIsNullOrderByCreatedAtAsc(Limit.of(50));
+    for (OutboxEvent event : pending) {
+        try {
+            send(event);
+            event.setPublishedAt(Instant.now());
+            log.info("Événement {} publié sur {} (clé {})", event.getEventType(), event.getTopic(), event.getAggregateReference());
+        } catch (Exception e) {
+            log.warn("Kafka indisponible, l'événement {} sera republié plus tard : {}", event.getEventId(), e.getMessage());
+            return; // on garde l'ordre : on réessaiera au prochain passage
+        }
+    }
+}
+      </script>
+      <div class="callout">
+        <i class="bi bi-info-circle"></i>
+        <div><strong>Au moins une fois</strong><p>Si le service s'arrête entre l'envoi et la mise à jour de <code>publishedAt</code>, l'événement sera renvoyé. Les doublons sont donc possibles par construction, et c'est le rôle des consommateurs de les ignorer.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Le format de l'événement</h3>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../events/CreditEvent.java">
+public record CreditEvent(
+        String eventId,          // UUID unique : clé d'idempotence côté consommateurs
+        String eventType,        // CREDIT_REQUESTED ou CREDIT_DECIDED
+        Instant occurredAt,
+        String reference,
+        Long customerId, String customerName,
+        Double amount, Integer durationMonths,
+        String channel, String status,
+        String decisionReason, String decidedBy,
+        Instant createdAt, Instant decidedAt) { }
+      </script>
+    </li>
+    <li>
+      <h3>notification-service : un consommateur idempotent</h3>
+      <p>Nouveau service (port 8086, base <code>notification_db</code>). L'entité <code>Notification</code> a une contrainte <strong>unique</strong> sur <code>eventId</code>. Un événement déjà vu est ignoré, et la contrainte couvre le cas de deux réceptions simultanées.</p>
+      <script type="text/x-code" data-lang="java" data-file="notification-service/.../kafka/CreditDecisionListener.java">
+@KafkaListener(topics = "${app.topics.decided}", groupId = "${spring.kafka.consumer.group-id}")
+public void onDecision(ConsumerRecord<String, String> record) {
+    JsonNode event = json.readTree(record.value());
+    String eventId = event.path("eventId").asString();
+    if (notifications.existsByEventId(eventId)) {
+        log.info("Événement {} déjà traité (clé {}) : doublon ignoré, aucune notification créée", eventId, record.key());
+        return;
+    }
+    ...
+    try {
+        notifications.save(notification);
+    } catch (DataIntegrityViolationException e) {
+        log.info("Événement {} déjà traité (contrainte unique) : doublon ignoré", eventId);
+    }
+}
+      </script>
+      <p>Le client lit ses notifications avec <code>GET /NOTIFICATION-SERVICE/notifications/me</code> (filtrées sur le <code>customerId</code> du jeton). Il peut aussi demander le nombre de non lues et les marquer comme lues.</p>
+    </li>
+  </ol>
+
+  <h2>Démontrer la robustesse</h2>
+  <div class="tabs">
+    <div class="tab" data-label="Consommateur arrêté">
+      <script type="text/x-code" data-lang="bash">
+docker compose stop notification-service
+# … le conseiller décide une demande : l'événement attend dans Kafka …
+docker compose start notification-service
+# au redémarrage, le groupe reprend à son offset : la notification est créée
+      </script>
+    </div>
+    <div class="tab" data-label="Rejeu sans doublon">
+      <script type="text/x-code" data-lang="bash">
+# republie le MÊME événement (même eventId, même clé)
+curl -X POST http://localhost:8080/api/CREDIT-SERVICE/credits/events/<eventId>/replay -H "Authorization: Bearer $CONS"
+docker compose logs notification-service | grep doublon
+# Événement 8f38…  déjà traité (clé CR-2026-000001) : doublon ignoré, aucune notification créée
+      </script>
+    </div>
+    <div class="tab" data-label="Lire un topic">
+      <script type="text/x-code" data-lang="bash">
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server kafka:9092 --topic credit.decided --from-beginning --property print.key=true
+      </script>
+    </div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

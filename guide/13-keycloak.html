@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 13 · Keycloak : OIDC et OAuth2 · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Keycloak : OpenID Connect et OAuth2</h1>
+  <p class="lead">Remplacer le service maison <code>auth-service</code> (JWT HS256 et secret partagé) par <strong>Keycloak</strong>. Angular se connecte en OpenID Connect, et chaque micro-service vérifie les jetons comme <em>resource server</em> OAuth2. Le rôle ADMIN devient <strong>CONSEILLER</strong>.</p>
+
+  <h2>Pourquoi Keycloak ?</h2>
+  <ul>
+    <li><strong>Plus de mot de passe dans l'application</strong> : la page de connexion est celle de Keycloak, et Angular ne reçoit qu'un jeton.</li>
+    <li><strong>Signature asymétrique (RS256)</strong> : les services vérifient les jetons avec la clé publique publiée par Keycloak (JWKS). Plus aucun secret n'est partagé entre services.</li>
+    <li><strong>Comptes de service</strong> : le bot et les services s'authentifient eux-mêmes (<em>client credentials</em>), avec leurs propres rôles.</li>
+  </ul>
+
+  <table>
+    <thead><tr><th>Rôle</th><th>Droits</th></tr></thead>
+    <tbody>
+      <tr><td><code>CLIENT</code></td><td>Déposer une demande, consulter <strong>ses</strong> demandes, comptes, opérations et notifications</td></tr>
+      <tr><td><code>CONSEILLER</code></td><td>Consulter et traiter les demandes, tableau de bord, clients, comptes</td></tr>
+      <tr><td><code>BOT</code></td><td>Appeler le serveur MCP de credit-service (compte de service du bot)</td></tr>
+    </tbody>
+  </table>
+
+  <ol class="steps">
+    <li>
+      <h3>Le royaume importé au démarrage</h3>
+      <p>Tout est décrit dans <code>docker/keycloak/ebank-realm.json</code> : rôles, clients, utilisateurs de démonstration et attribut <code>customerId</code>. Keycloak le charge avec <code>--import-realm</code>. Un realm qui existe déjà n'est pas réimporté.</p>
+      <script type="text/x-code" data-lang="yaml" data-file="docker-compose.yml (extrait)">
+keycloak:
+  image: quay.io/keycloak/keycloak:26.8.4
+  command: ["start-dev", "--import-realm"]
+  environment:
+    KC_DB: postgres
+    KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+    KC_HOSTNAME: http://localhost:8180          # URL vue par le navigateur (émetteur des jetons)
+    KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"     # les services peuvent l'appeler via http://keycloak:8080
+    KC_HEALTH_ENABLED: "true"
+  volumes:
+    - ./docker/keycloak/ebank-realm.json:/opt/keycloak/data/import/ebank-realm.json:ro
+  ports: ["8180:8080"]
+      </script>
+      <table>
+        <thead><tr><th>Client Keycloak</th><th>Type</th><th>Usage</th></tr></thead>
+        <tbody>
+          <tr><td><code>ebank-front</code></td><td>public, PKCE S256</td><td>Connexion Angular</td></tr>
+          <tr><td><code>ebank-bot</code></td><td>confidentiel, rôle BOT</td><td>Jeton du bot pour appeler <code>/mcp</code></td></tr>
+          <tr><td><code>ebank-service</code></td><td>confidentiel</td><td>Appels Feign internes vers customer-service</td></tr>
+          <tr><td><code>customer-service</code></td><td>confidentiel, <code>manage-users</code> + scope <code>kc-admin-api</code></td><td>Créer l'utilisateur Keycloak d'un nouveau client</td></tr>
+        </tbody>
+      </table>
+    </li>
+    <li>
+      <h3>Le claim customerId</h3>
+      <p>Chaque utilisateur client porte l'attribut <code>customerId</code> (Amine = 2). Un <em>mapper</em> du client <code>ebank-front</code> le copie dans le jeton, à côté des rôles :</p>
+      <script type="text/x-code" data-lang="json" data-file="Jeton d'Amine (décodé, extrait)">
+{
+  "iss": "http://localhost:8180/realms/ebank",
+  "azp": "ebank-front",
+  "preferred_username": "amine",
+  "realm_access": { "roles": ["CLIENT", "default-roles-ebank", "offline_access"] },
+  "customerId": 2,
+  "name": "Amine Client"
+}
+      </script>
+    </li>
+    <li>
+      <h3>Côté services : resource server OAuth2</h3>
+      <p>La même classe <code>KeycloakJwt</code> est copiée dans chaque service. Elle vérifie la signature par JWKS, l'expiration et l'émetteur. Elle transforme ensuite <code>realm_access.roles</code> en autorités <code>ROLE_*</code>.</p>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../security/KeycloakJwt.java">
+public static JwtDecoder decoder(String jwkSetUri, String issuersCsv) {
+    NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+    List<String> issuers = Arrays.stream(issuersCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+    OAuth2TokenValidator<Jwt> issuerValidator = jwt -> {
+        String iss = jwt.getIssuer() == null ? null : jwt.getIssuer().toString();
+        return issuers.contains(iss)
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Émetteur non autorisé : " + iss, null));
+    };
+    decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(new JwtTimestampValidator(), issuerValidator));
+    return decoder;
+}
+
+public static JwtAuthenticationConverter converter() {
+    JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+    converter.setJwtGrantedAuthoritiesConverter(realmRoles());   // realm_access.roles -> ROLE_CLIENT, ROLE_CONSEILLER...
+    converter.setPrincipalClaimName("preferred_username");
+    return converter;
+}
+      </script>
+      <div class="callout warning">
+        <i class="bi bi-exclamation-triangle"></i>
+        <div><strong>Deux adresses pour un même Keycloak</strong><p>Le navigateur voit <code>http://localhost:8180</code> et les conteneurs voient <code>http://keycloak:8080</code>. On télécharge donc les clés sur l'adresse interne (<code>KEYCLOAK_JWKS_URI</code>), et on accepte une <strong>liste</strong> d'émetteurs (<code>KEYCLOAK_ISSUERS</code>) plutôt que <code>issuer-uri</code>, qui n'en accepte qu'un.</p></div>
+      </div>
+      <script type="text/x-code" data-lang="ini" data-file="credit-service/src/main/resources/application.properties">
+keycloak.jwk-set-uri=${KEYCLOAK_JWKS_URI:http://localhost:8180/realms/ebank/protocol/openid-connect/certs}
+keycloak.issuers=${KEYCLOAK_ISSUERS:http://localhost:8180/realms/ebank}
+      </script>
+    </li>
+    <li>
+      <h3>Des droits vérifiés côté serveur</h3>
+      <p>Chaque endpoint déclare son rôle, et <code>anyRequest().denyAll()</code> refuse tout ce qui n'est pas listé. Ensuite, <code>CurrentUser.checkCustomerAccess</code> vérifie que la donnée appartient bien au client du jeton.</p>
+      <script type="text/x-code" data-lang="java" data-file="credit-service/.../security/SecurityConfig.java">
+.requestMatchers("/actuator/**", "/h2-console/**").permitAll()
+.requestMatchers("/mcp/**").hasRole("BOT")
+.requestMatchers(HttpMethod.POST, "/credits").hasRole("CLIENT")
+.requestMatchers(HttpMethod.GET, "/credits/me").hasRole("CLIENT")
+.requestMatchers("/telegram/**").hasRole("CLIENT")
+.requestMatchers(HttpMethod.GET, "/credits", "/credits/stats").hasRole("CONSEILLER")
+.requestMatchers("/credits/events/**", "/credits/*/events", "/credits/*/decision").hasRole("CONSEILLER")
+.requestMatchers(HttpMethod.GET, "/credits/{reference}").hasAnyRole("CLIENT", "CONSEILLER")
+.anyRequest().denyAll())
+      </script>
+    </li>
+    <li>
+      <h3>Comptes de service (client credentials)</h3>
+      <p>Pour appeler un autre service sans utilisateur, <code>ServiceTokenProvider</code> demande un jeton à Keycloak avec l'identifiant et le secret du client. Il le garde en cache jusqu'à 30 s avant son expiration. Le bot l'utilise pour l'appel MCP, ebank-service pour Feign, et customer-service pour l'API d'administration.</p>
+      <script type="text/x-code" data-lang="bash" data-file="Obtenir un jeton de service à la main">
+curl -s http://localhost:8180/realms/ebank/protocol/openid-connect/token \
+  -d grant_type=client_credentials -d client_id=ebank-bot -d client_secret=ebank-bot-secret-change-me
+      </script>
+    </li>
+    <li>
+      <h3>Créer l'accès d'un nouveau client</h3>
+      <p>Le conseiller crée la fiche puis l'accès. <code>POST /customers/{id}/access</code> appelle l'API d'administration de Keycloak : création de l'utilisateur (avec <code>customerId</code> et mot de passe), puis attribution du rôle <code>CLIENT</code>. Un identifiant déjà pris renvoie 409 avec un message clair.</p>
+      <div class="callout danger">
+        <i class="bi bi-bug"></i>
+        <div><strong>Bug rencontré : 401 sur l'API d'administration</strong><p>Le compte de service avait pourtant <code>manage-users</code>. Depuis Keycloak 26.8, l'API d'administration exige aussi l'<strong>audience</strong> de l'API admin, ajoutée par le scope <code>kc-admin-api</code>. Solution : ajouter <code>"kc-admin-api"</code> aux <code>defaultClientScopes</code> du client <code>customer-service</code> dans le realm.</p></div>
+      </div>
+    </li>
+    <li>
+      <h3>Côté Angular : keycloak-js</h3>
+      <p><code>AuthService</code> initialise Keycloak au démarrage (<code>provideAppInitializer</code>) en mode <code>check-sso</code> avec PKCE. L'intercepteur rafraîchit le jeton avant chaque appel à la gateway.</p>
+      <script type="text/x-code" data-lang="typescript" data-file="angular-front/src/app/services/auth.service.ts">
+async init(): Promise<void> {
+  try {
+    const authenticated = await this.keycloak.init({
+      onLoad: 'check-sso',
+      pkceMethod: 'S256',
+      checkLoginIframe: false,
+      silentCheckSsoRedirectUri: `${location.origin}/silent-check-sso.html`,
+    });
+    if (authenticated) this.refreshUser();   // rôles et customerId lus dans le jeton
+    ...
+  } catch {
+    this.unavailable.set(true);               // la page de connexion affiche « Keycloak injoignable »
+  }
+}
+      </script>
+    </li>
+  </ol>
+
+  <div class="callout tip">
+    <i class="bi bi-check-circle"></i>
+    <div><strong>Vérifier</strong><p>Avec un jeton CLIENT, <code>GET /CREDIT-SERVICE/credits/stats</code> renvoie 403. Sans jeton, on obtient 401. Avec le jeton de Mohammed, la référence d'une demande d'Amine renvoie 403.</p></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

@@ -14,6 +14,10 @@
 <main class="doc">
   <h1>Migrer vers PostgreSQL</h1>
   <p class="lead">Remplacer les bases H2 en mémoire par une vraie base PostgreSQL conteneurisée, sans casser le lancement local, et en gardant une base par micro-service.</p>
+  <div class="callout warning">
+    <i class="bi bi-arrow-repeat"></i>
+    <div><strong>Évolutions ultérieures</strong><p><code>auth_db</code> a été remplacée par <code>keycloak_db</code>, et <code>credit_db</code>, <code>notification_db</code>, <code>reporting_db</code> ont été ajoutées. Un conteneur <code>db-init</code> crée les bases manquantes, même sur un volume existant.</p></div>
+  </div>
 
   <h2>Pourquoi migrer ?</h2>
   <p>Jusqu'ici, chaque service utilisait <strong>H2 en mémoire</strong> : pratique pour démarrer, mais toutes les données disparaissent à chaque redémarrage. Dès qu'on ajoute des opérations bancaires et des comptes utilisateurs, il faut que les données <strong>persistent</strong>.</p>

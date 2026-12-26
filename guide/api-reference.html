@@ -21,57 +21,78 @@
     <tbody>
       <tr><td>Via la gateway (dev)</td><td><code>http://localhost:9999/{SERVICE}</code></td></tr>
       <tr><td>Via nginx (Docker)</td><td><code>http://localhost:8080/api/{SERVICE}</code></td></tr>
-      <tr><td>Direct</td><td><code>:8082</code> customer, <code>:8083</code> ebank, <code>:8084</code> auth, <code>:8050</code> bot</td></tr>
+      <tr><td>Direct</td><td><code>:8082</code> customer, <code>:8083</code> ebank, <code>:8085</code> credit, <code>:8086</code> notification, <code>:8087</code> reporting, <code>:8050</code> bot</td></tr>
     </tbody>
   </table>
-  <p><code>{SERVICE}</code> vaut <code>AUTH-SERVICE</code>, <code>CUSTOMER-SERVICE</code>, <code>EBANK-SERVICE</code> ou <code>EBANK-BOT</code>.</p>
+  <p><code>{SERVICE}</code> vaut <code>CUSTOMER-SERVICE</code>, <code>EBANK-SERVICE</code>, <code>CREDIT-SERVICE</code>, <code>NOTIFICATION-SERVICE</code>, <code>REPORTING-SERVICE</code> ou <code>EBANK-BOT</code>.</p>
 
   <h2>Authentification</h2>
-  <p>Sauf <code>/auth/login</code>, chaque requête doit porter un token obtenu à la connexion :</p>
+  <p>Chaque requête doit porter un jeton émis par <strong>Keycloak</strong> (royaume <code>ebank</code>). En ligne de commande, on peut l'obtenir directement (grant <code>password</code>, autorisé pour les démonstrations sur le client <code>ebank-front</code>) :</p>
   <script type="text/x-code" data-lang="bash">
-    curl -X POST http://localhost:9999/AUTH-SERVICE/auth/login \
-         -H "Content-Type: application/json" -d '{"username":"admin","password":"admin123"}'
+    KC=http://localhost:8180/realms/ebank/protocol/openid-connect/token
+    curl -s $KC -d grant_type=password -d client_id=ebank-front -d username=conseiller -d password=conseiller123
+    # {"access_token":"eyJhbGciOiJSUzI1NiIs...","expires_in":900,...}
 
-    curl http://localhost:9999/EBANK-SERVICE/operations -H "Authorization: Bearer <accessToken>"
+    curl http://localhost:9999/EBANK-SERVICE/operations -H "Authorization: Bearer <access_token>"
   </script>
   <table>
     <thead><tr><th>Légende</th><th>Signification</th></tr></thead>
     <tbody>
-      <tr><td><span class="badge green">public</span></td><td>Sans token</td></tr>
-      <tr><td><span class="badge blue">connecté</span></td><td>N'importe quel token valide</td></tr>
-      <tr><td><span class="badge">ADMIN</span></td><td>Rôle administrateur</td></tr>
-      <tr><td><span class="badge orange">titulaire</span></td><td>ADMIN, ou le client propriétaire de la donnée</td></tr>
-      <tr><td><span class="badge orange">CLIENT</span></td><td>Utilisateur rattaché à un client (<code>customerId</code> dans le token)</td></tr>
-      <tr><td><span class="badge green">CLIENT titulaire</span></td><td>Uniquement le client propriétaire du compte (un administrateur reçoit 403)</td></tr>
+      <tr><td><span class="badge green">public</span></td><td>Sans jeton</td></tr>
+      <tr><td><span class="badge blue">connecté</span></td><td>N'importe quel jeton valide</td></tr>
+      <tr><td><span class="badge">CONSEILLER</span></td><td>Rôle conseiller (ex-ADMIN)</td></tr>
+      <tr><td><span class="badge orange">titulaire</span></td><td>CONSEILLER, ou le client propriétaire de la donnée</td></tr>
+      <tr><td><span class="badge orange">CLIENT</span></td><td>Utilisateur rattaché à un client (<code>customerId</code> dans le jeton)</td></tr>
+      <tr><td><span class="badge green">CLIENT titulaire</span></td><td>Uniquement le client propriétaire (un conseiller reçoit 403)</td></tr>
+      <tr><td><span class="badge red">BOT</span></td><td>Compte de service du bot (client credentials)</td></tr>
     </tbody>
   </table>
 
-  <h2>auth-service</h2>
+  <h2>credit-service</h2>
   <table>
     <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td>POST</td><td><code>/auth/login</code></td><td><span class="badge green">public</span></td><td><code>{username, password}</code> → <code>{accessToken, tokenType, expiresIn, user}</code> ; 401 si incorrect</td></tr>
-      <tr><td>GET</td><td><code>/auth/me</code></td><td><span class="badge blue">connecté</span></td><td>Utilisateur du token</td></tr>
-      <tr><td>GET</td><td><code>/auth/users</code></td><td><span class="badge">ADMIN</span></td><td>Comptes de connexion</td></tr>
-      <tr><td>POST</td><td><code>/auth/users</code></td><td><span class="badge">ADMIN</span></td><td><code>{username, password, role, customerId, fullName}</code> → 201 ; 409 si l'identifiant existe</td></tr>
+      <tr><td>POST</td><td><code>/credits</code></td><td><span class="badge orange">CLIENT</span></td><td><code>{amount, durationMonths}</code> → 201 avec <code>reference</code>, <code>status: PENDING</code></td></tr>
+      <tr><td>GET</td><td><code>/credits/me</code></td><td><span class="badge orange">CLIENT</span></td><td>Ses demandes</td></tr>
+      <tr><td>GET</td><td><code>/credits/{reference}</code></td><td><span class="badge orange">titulaire</span></td><td>Une demande (403 si elle appartient à un autre client)</td></tr>
+      <tr><td>GET</td><td><code>/credits?status&amp;channel&amp;from&amp;to</code></td><td><span class="badge">CONSEILLER</span></td><td>Recherche (dates <code>yyyy-MM-dd</code>)</td></tr>
+      <tr><td>GET</td><td><code>/credits/stats?from&amp;to</code></td><td><span class="badge">CONSEILLER</span></td><td><code>{pending, accepted, rejected, total, web, telegram, averageDecisionSeconds}</code></td></tr>
+      <tr><td>POST</td><td><code>/credits/{reference}/decision</code></td><td><span class="badge">CONSEILLER</span></td><td><code>{decision: ACCEPTED|REJECTED, reason}</code> ; 409 si déjà traitée</td></tr>
+      <tr><td>GET</td><td><code>/credits/{reference}/events</code></td><td><span class="badge">CONSEILLER</span></td><td>Événements de l'outbox (publiés, rejoués)</td></tr>
+      <tr><td>POST</td><td><code>/credits/events/{eventId}/replay</code></td><td><span class="badge">CONSEILLER</span></td><td>Republie le même événement (démo d'idempotence) → 202</td></tr>
+      <tr><td>POST</td><td><code>/telegram/link-code</code></td><td><span class="badge orange">CLIENT</span></td><td>Code de liaison (10 min) et lien <code>t.me</code></td></tr>
+      <tr><td>GET / DELETE</td><td><code>/telegram/link</code></td><td><span class="badge orange">CLIENT</span></td><td>État de la liaison / la supprimer</td></tr>
+      <tr><td>POST</td><td><code>/mcp</code></td><td><span class="badge red">BOT</span></td><td>Serveur MCP (voir plus bas)</td></tr>
     </tbody>
   </table>
-  <script type="text/x-code" data-lang="json" data-file="Réponse de POST /auth/login">
-    {
-      "accessToken": "eyJhbGciOiJIUzI1NiJ9...",
-      "tokenType": "Bearer",
-      "expiresIn": 28800,
-      "user": { "id": 3, "username": "amine", "role": "CLIENT", "customerId": 2, "fullName": "Amine" }
-    }
-  </script>
+
+  <h2>notification-service</h2>
+  <table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>GET</td><td><code>/notifications/me</code></td><td><span class="badge orange">CLIENT</span></td><td>Ses notifications, les plus récentes d'abord</td></tr>
+      <tr><td>GET</td><td><code>/notifications/me/unread-count</code></td><td><span class="badge orange">CLIENT</span></td><td><code>{unread}</code></td></tr>
+      <tr><td>POST</td><td><code>/notifications/{id}/read</code>, <code>/notifications/me/read-all</code></td><td><span class="badge orange">CLIENT</span></td><td>Marquer comme lue(s)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>reporting-service</h2>
+  <table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>GET</td><td><code>/audit/{reference}</code></td><td><span class="badge">CONSEILLER</span></td><td>Journal d'audit d'une demande (partition, offset)</td></tr>
+      <tr><td>GET</td><td><code>/audit?limit=</code></td><td><span class="badge">CONSEILLER</span></td><td>Derniers événements</td></tr>
+      <tr><td>GET</td><td><code>/dashboard/stats?from&amp;to</code></td><td><span class="badge">CONSEILLER</span></td><td>Indicateurs recalculés depuis Kafka, plus <code>processedEvents</code> et <code>lastEventAt</code></td></tr>
+    </tbody>
+  </table>
 
   <h2>customer-service</h2>
   <table>
     <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td>GET</td><td><code>/customers</code></td><td><span class="badge">ADMIN</span></td><td>Liste des clients</td></tr>
+      <tr><td>GET</td><td><code>/customers</code></td><td><span class="badge">CONSEILLER</span></td><td>Liste des clients</td></tr>
       <tr><td>GET</td><td><code>/customers/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Un client (404 si inconnu)</td></tr>
-      <tr><td>POST</td><td><code>/customers</code></td><td><span class="badge">ADMIN</span></td><td><code>{name, email}</code> → 201 ; 400 si e-mail invalide</td></tr>
+      <tr><td>POST</td><td><code>/customers</code></td><td><span class="badge">CONSEILLER</span></td><td><code>{name, email}</code> → 201 ; 400 si e-mail invalide</td></tr>
     </tbody>
   </table>
 
@@ -80,11 +101,11 @@
   <table>
     <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td>GET</td><td><code>/accounts</code></td><td><span class="badge">ADMIN</span></td><td>Tous les comptes</td></tr>
+      <tr><td>GET</td><td><code>/accounts</code></td><td><span class="badge">CONSEILLER</span></td><td>Tous les comptes</td></tr>
       <tr><td>GET</td><td><code>/accounts/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Un compte avec son client (Feign)</td></tr>
       <tr><td>GET</td><td><code>/accounts/customer/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Comptes d'un client</td></tr>
       <tr><td>GET</td><td><code>/me/accounts</code></td><td><span class="badge orange">CLIENT</span></td><td>Comptes du client connecté</td></tr>
-      <tr><td>POST</td><td><code>/accounts</code></td><td><span class="badge">ADMIN</span></td><td><code>{type, balance, customerId}</code> → 201 (id et date générés)</td></tr>
+      <tr><td>POST</td><td><code>/accounts</code></td><td><span class="badge">CONSEILLER</span></td><td><code>{type, balance, customerId}</code> → 201 (id et date générés)</td></tr>
     </tbody>
   </table>
   <h3>Opérations</h3>
@@ -95,7 +116,7 @@
       <tr><td>POST</td><td><code>/accounts/{id}/debit</code></td><td><span class="badge green">CLIENT titulaire</span></td><td><code>{amount, description}</code> → 201 ; 400 si solde insuffisant</td></tr>
       <tr><td>POST</td><td><code>/accounts/transfer</code></td><td><span class="badge green">CLIENT titulaire</span></td><td><code>{fromAccountId, toAccountId, amount, description}</code> → 201, renvoie <code>[débit, crédit]</code> ; le compte <strong>source</strong> doit être au client, la destination peut être n’importe quel compte</td></tr>
       <tr><td>GET</td><td><code>/accounts/{id}/operations</code></td><td><span class="badge orange">titulaire</span></td><td>Historique d'un compte (récent en premier)</td></tr>
-      <tr><td>GET</td><td><code>/operations</code></td><td><span class="badge">ADMIN</span></td><td>Toutes les opérations</td></tr>
+      <tr><td>GET</td><td><code>/operations</code></td><td><span class="badge">CONSEILLER</span></td><td>Toutes les opérations</td></tr>
       <tr><td>GET</td><td><code>/me/operations</code></td><td><span class="badge orange">CLIENT</span></td><td>Opérations de tous les comptes du client connecté</td></tr>
     </tbody>
   </table>
@@ -126,7 +147,7 @@
   <table>
     <thead><tr><th>Méthode</th><th>Chemin</th><th>Accès</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td>GET</td><td><code>/chat?query=…</code></td><td><span class="badge">ADMIN</span></td><td>Réponse <code>text/plain</code> (souvent du Markdown) ; mémoire propre à chaque utilisateur</td></tr>
+      <tr><td>GET</td><td><code>/chat?query=…</code></td><td><span class="badge">CONSEILLER</span></td><td>Réponse <code>text/plain</code> (souvent du Markdown) ; mémoire propre à chaque utilisateur</td></tr>
     </tbody>
   </table>
 
@@ -136,15 +157,15 @@
     <thead><tr><th>Code</th><th>Cas</th></tr></thead>
     <tbody>
       <tr><td>400</td><td>Validation (<code>@Positive</code>, <code>@Email</code>…), solde insuffisant, comptes identiques, JSON invalide</td></tr>
-      <tr><td>401</td><td>Token absent, mal signé ou expiré ; mauvais identifiants au login</td></tr>
-      <tr><td>403</td><td>Mauvais rôle (ex. un administrateur qui tente une opération), ou donnée appartenant à un autre client</td></tr>
+      <tr><td>401</td><td>Jeton absent, mal signé, expiré ou d'un émetteur non autorisé</td></tr>
+      <tr><td>403</td><td>Mauvais rôle (ex. un conseiller qui tente une opération, un client qui demande les statistiques), ou donnée appartenant à un autre client</td></tr>
       <tr><td>404</td><td>Compte ou client introuvable</td></tr>
-      <tr><td>409</td><td>Identifiant de connexion déjà utilisé</td></tr>
+      <tr><td>409</td><td>Identifiant déjà utilisé dans Keycloak ; demande de crédit déjà traitée</td></tr>
     </tbody>
   </table>
 
   <h2>Outils MCP</h2>
-  <p>Exposés en Streamable HTTP sur <code>/mcp</code> (accès interne, sans token d'utilisateur), découverts automatiquement par l'agent.</p>
+  <p>Exposés en Streamable HTTP sur <code>/mcp</code> et découverts automatiquement par l'agent. Les trois serveurs exigent un jeton <span class="badge red">BOT</span>.</p>
   <table>
     <thead><tr><th>Serveur</th><th>Outil</th><th>Description fournie au modèle</th><th>Paramètre</th></tr></thead>
     <tbody>
@@ -156,6 +177,10 @@
       <tr><td><code>getBankAccountById</code></td><td>Get a Bank account by id</td><td><code>bankAccountId</code></td></tr>
       <tr><td><code>saveBankAccount</code></td><td>save Bank Account</td><td><code>bankAccount</code> : balance, type, customer id</td></tr>
       <tr><td><code>getAccountOperations</code> <span class="badge">étape 10</span></td><td>Liste les opérations (crédits et débits) d'un compte bancaire…</td><td><code>accountId</code></td></tr>
+      <tr><td rowspan="4"><code>credit</code><br />:8085/mcp</td><td><code>linkTelegramAccount</code> <span class="badge">étape 16</span></td><td>Lie la conversation au client qui a généré le code</td><td><code>code</code>, <code>chatId</code>, <code>telegramUsername</code></td></tr>
+      <tr><td><code>getTelegramIdentity</code></td><td>Client lié à la conversation</td><td><code>chatId</code></td></tr>
+      <tr><td><code>submitCreditRequest</code></td><td>Enregistre la demande (après confirmation) et renvoie la référence</td><td><code>chatId</code>, <code>amount</code>, <code>durationMonths</code></td></tr>
+      <tr><td><code>listMyCreditRequests</code></td><td>Demandes du client lié</td><td><code>chatId</code></td></tr>
     </tbody>
   </table>
   <div class="callout warning">
@@ -169,7 +194,9 @@
     <tbody>
       <tr><td><code>type</code> (compte)</td><td><code>CURRENT-ACCOUNT</code> (Courant), <code>SAVING-ACCOUNT</code> (Épargne)</td></tr>
       <tr><td><code>type</code> (opération)</td><td><code>CREDIT</code>, <code>DEBIT</code></td></tr>
-      <tr><td><code>role</code></td><td><code>ADMIN</code>, <code>CLIENT</code></td></tr>
+      <tr><td>Rôles Keycloak</td><td><code>CLIENT</code>, <code>CONSEILLER</code>, <code>BOT</code></td></tr>
+      <tr><td><code>status</code> (crédit)</td><td><code>PENDING</code> (En attente), <code>ACCEPTED</code>, <code>REJECTED</code></td></tr>
+      <tr><td><code>channel</code> (crédit)</td><td><code>WEB</code>, <code>TELEGRAM</code></td></tr>
       <tr><td>Comptes de démo</td><td><code>admin</code>/<code>admin123</code> · <code>mohammed</code>, <code>amine</code>, <code>yassine</code>/<code>1234</code> (clients 1, 2, 3)</td></tr>
       <tr><td>Données de démo</td><td>4 comptes par client, 3 opérations par compte, 1 virement</td></tr>
     </tbody>

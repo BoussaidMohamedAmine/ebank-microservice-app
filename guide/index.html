@@ -26,6 +26,7 @@
   <h2>Qu'est-ce que E-Bank ?</h2>
   <p>E-Bank gère des <strong>clients</strong> et leurs <strong>comptes bancaires</strong>. Les données sont réparties dans des micro-services indépendants, découverts dynamiquement par un annuaire (<strong>Eureka</strong>) et exposés derrière une <strong>passerelle</strong> unique.</p>
   <p>Au-dessus de ces services, un <strong>agent IA</strong> répond aux questions en langage naturel (« quels sont les comptes d'Amine ? »). Il ne devine rien : il appelle les micro-services comme des <em>outils</em> grâce au protocole <strong>MCP</strong> (Model Context Protocol). On peut lui parler depuis le front Angular, Telegram ou Discord.</p>
+  <p>La <strong>suite du projet</strong> ajoute les <strong>demandes de crédit</strong>. Le client les dépose depuis Angular ou depuis Telegram (via un outil MCP), et le conseiller les traite dans un tableau de bord. Les événements circulent sur <strong>Kafka</strong> jusqu'aux notifications du client, et l'authentification est confiée à <strong>Keycloak</strong>.</p>
 
   <div class="cards">
     <a class="card-link" href="02-customer-service.html">
@@ -71,12 +72,32 @@
     <a class="card-link" href="11-security-backend.html">
       <span class="card-icon"><i class="bi bi-shield-lock"></i></span>
       <strong>Authentification</strong>
-      <span>auth-service, tokens JWT, rôles ADMIN / CLIENT vérifiés par chaque service.</span>
+      <span>Première version (JWT maison), remplacée ensuite par Keycloak.</span>
     </a>
     <a class="card-link" href="12-security-frontend.html">
       <span class="card-icon"><i class="bi bi-person-badge"></i></span>
-      <strong>Espaces admin & client</strong>
+      <strong>Espaces conseiller & client</strong>
       <span>Connexion, guards, tableau de bord, nouveau client, espace client.</span>
+    </a>
+    <a class="card-link" href="13-keycloak.html">
+      <span class="card-icon"><i class="bi bi-shield-check"></i></span>
+      <strong>Keycloak</strong>
+      <span>OIDC + PKCE dans Angular, OAuth2 dans chaque service, rôles CLIENT / CONSEILLER / BOT.</span>
+    </a>
+    <a class="card-link" href="14-credit-service.html">
+      <span class="card-icon"><i class="bi bi-cash-coin"></i></span>
+      <strong>Demandes de crédit</strong>
+      <span>Référence, statut En attente, décision définitive avec motif, statistiques.</span>
+    </a>
+    <a class="card-link" href="15-kafka.html">
+      <span class="card-icon"><i class="bi bi-broadcast"></i></span>
+      <strong>Kafka</strong>
+      <span>Outbox, clé = référence, notifications idempotentes.</span>
+    </a>
+    <a class="card-link" href="16-telegram-mcp.html">
+      <span class="card-icon"><i class="bi bi-telegram"></i></span>
+      <strong>Telegram + MCP</strong>
+      <span>Liaison du compte, récapitulatif, confirmation explicite, outil MCP.</span>
     </a>
   </div>
 
@@ -103,14 +124,15 @@
     <li><h4>Construire le front-end</h4><p>Étapes 6 et 7 : le projet Angular, le design system, les services HTTP, les pages et le chat.</p></li>
     <li><h4>Déployer</h4><p>Étape 8 : Dockerfiles, nginx et Docker Compose.</p></li>
     <li><h4>Faire évoluer</h4><p>Étapes 9 à 12 : PostgreSQL, opérations bancaires, authentification JWT et rôles, puis la connexion et les espaces administrateur / client dans Angular.</p></li>
+    <li><h4>La suite : crédit, Kafka et Keycloak</h4><p>Étapes 13 à 18 : Keycloak, credit-service, Kafka et les notifications, le dépôt via Telegram et MCP, les écrans Angular, puis les extensions. Les <a href="demo.html">scénarios de démonstration</a> permettent de tout vérifier.</p></li>
   </ol>
 
   <h2>Qui fait quoi ?</h2>
   <table>
     <thead><tr><th>Rôle</th><th>Peut</th><th>Ne peut pas</th></tr></thead>
     <tbody>
-      <tr><td><span class="badge">Administrateur</span></td><td>Consulter tous les clients, comptes et opérations ; créer un client et ses identifiants ; ouvrir un compte ; utiliser l'assistant IA.</td><td>Faire une opération (crédit, débit, virement).</td></tr>
-      <tr><td><span class="badge green">Client</span></td><td>Consulter ses comptes et ses opérations ; créditer, débiter, faire un virement <strong>depuis ses propres comptes</strong> (vers ses comptes ou ceux d'un autre client).</td><td>Voir les données des autres clients ; agir sur un compte qui n'est pas le sien.</td></tr>
+      <tr><td><span class="badge">Conseiller</span></td><td>Consulter les clients, comptes et opérations ; <strong>traiter les demandes de crédit</strong> (accepter ou refuser avec un motif) ; tableau de bord ; créer un client et son accès Keycloak ; assistant IA.</td><td>Faire une opération ; déposer une demande de crédit.</td></tr>
+      <tr><td><span class="badge green">Client</span></td><td>Consulter ses comptes et ses opérations ; créditer, débiter, faire un virement <strong>depuis ses propres comptes</strong> (vers ses comptes ou ceux d'un autre client) ; <strong>déposer une demande de crédit</strong> (web ou Telegram) et suivre <strong>ses</strong> demandes.</td><td>Voir les données des autres clients ; accéder au tableau de bord ; décider d'une demande.</td></tr>
     </tbody>
   </table>
 
@@ -127,6 +149,7 @@
         <tr><td>JDK</td><td><span class="badge">21</span></td><td>Compiler et lancer les micro-services Spring Boot</td></tr>
         <tr><td>Maven</td><td>fourni (<code>mvnw</code>)</td><td>Build des services (le wrapper évite une installation globale)</td></tr>
         <tr><td>Node.js / npm</td><td><span class="badge">22.22+ ou 24.15+</span></td><td>Front Angular 22</td></tr>
+        <tr><td>Docker</td><td>récente</td><td>Keycloak, Kafka et Zipkin (même sans Docker pour les services)</td></tr>
         <tr><td>Ollama</td><td>récente</td><td>Modèle de langage local (<code>granite4.1:8b</code>)</td></tr>
         <tr><td>Docker Desktop</td><td>récente</td><td>Lancer toute la stack en conteneurs (optionnel mais recommandé)</td></tr>
         <tr><td>IDE</td><td>—</td><td>IntelliJ IDEA pour Java, VS Code pour Angular</td></tr>

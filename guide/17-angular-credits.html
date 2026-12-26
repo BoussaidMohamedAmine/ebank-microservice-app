@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Étape 17 · Écrans crédit dans Angular · Guide E-Bank</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<main class="doc">
+  <h1>Écrans crédit dans Angular</h1>
+  <p class="lead">Trois nouvelles pages : <strong>Mes crédits</strong> et <strong>Notifications</strong> pour le client, <strong>Demandes de crédit</strong> (le tableau de bord) pour le conseiller. La page de connexion devient un simple bouton qui renvoie vers Keycloak.</p>
+
+  <pre class="tree"><b>angular-front/src/app/</b>
+├── <b>login/</b>             <em># bouton « Se connecter avec Keycloak » + comptes de démo</em>
+├── <b>my-credits/</b>        <em># client : dépôt en 3 étapes, liaison Telegram, ses demandes</em>
+├── <b>notifications/</b>     <em># client : décisions reçues via Kafka</em>
+├── <b>credit-requests/</b>   <em># conseiller : indicateurs, période, vue Kafka, décision, audit</em>
+├── <b>services/</b>          <em># credit, notification, reporting, auth (keycloak-js)</em>
+└── <b>shared/</b>credit-format.ts  <em># libellés de statut, canal, délai lisible</em></pre>
+
+  <ol class="steps">
+    <li>
+      <h3>Les routes et les rôles</h3>
+      <script type="text/x-code" data-lang="typescript" data-file="angular-front/src/app/app.routes.ts">
+{
+  path: 'credit-requests',
+  loadComponent: () => import('./credit-requests/credit-requests').then((m) => m.CreditRequests),
+  canActivate: [roleGuard('CONSEILLER')],
+  title: 'Demandes de crédit · E-Bank',
+},
+{
+  path: 'credits',
+  loadComponent: () => import('./my-credits/my-credits').then((m) => m.MyCredits),
+  canActivate: [roleGuard('CLIENT')],
+  title: 'Mes crédits · E-Bank',
+},
+{
+  path: 'notifications',
+  loadComponent: () => import('./notifications/notifications').then((m) => m.Notifications),
+  canActivate: [roleGuard('CLIENT')],
+  title: 'Notifications · E-Bank',
+},
+      </script>
+      <p>Les guards n'offrent que du confort : un client qui tape <code>/credit-requests</code> est renvoyé vers son espace, mais c'est le 403 du serveur qui protège réellement les données.</p>
+    </li>
+    <li>
+      <h3>Mes crédits : saisie, confirmation, référence</h3>
+      <p>Le formulaire passe par trois étapes : <em>saisie</em> (montant, durée en puces 12/24/36/60/120/240 mois), puis <em>confirmation</em> (récapitulatif), puis <em>terminé</em> (affichage de la référence). La même page gère la carte Telegram : état de la liaison, génération du code, lien <code>t.me/…?start=CODE</code>, et suppression de la liaison.</p>
+    </li>
+    <li>
+      <h3>Le tableau de bord du conseiller</h3>
+      <ul>
+        <li><strong>Indicateurs</strong> : en attente, acceptées, refusées, délai moyen de décision (<code>GET /credits/stats</code>), avec la répartition web / Telegram.</li>
+        <li><strong>Période de dépôt</strong> : Tout, 7 jours, 30 jours ou dates libres. Le filtre s'applique aux indicateurs <em>et</em> à la liste.</li>
+        <li><strong>Vue Kafka</strong> : les mêmes chiffres recalculés par reporting-service à partir des événements, avec un badge « Concorde avec la base crédit ».</li>
+        <li><strong>Liste</strong> filtrable par statut et par canal. Un clic ouvre le panneau de détail : décision avec motif obligatoire, journal d'audit, événements publiés et bouton <em>Rejouer</em>.</li>
+      </ul>
+      <script type="text/x-code" data-lang="typescript" data-file="angular-front/src/app/credit-requests/credit-requests.ts">
+/** La vue Kafka (reporting-service) donne-t-elle les mêmes compteurs que la base du service de crédit ? */
+consistent = computed(() => {
+  const a = this.stats();
+  const b = this.kafka();
+  return !!a && !!b && a.pending === b.pending && a.accepted === b.accepted && a.rejected === b.rejected;
+});
+      </script>
+    </li>
+    <li>
+      <h3>Notifications et badge</h3>
+      <p>La page rafraîchit la liste toutes les 10 s, puisque la notification arrive de façon asynchrone par Kafka. Le menu du client affiche un badge « non lues », mis à jour toutes les 15 s par <code>NotificationService.refreshUnread()</code>.</p>
+    </li>
+    <li>
+      <h3>Nouveau client et accès Keycloak</h3>
+      <p>Le formulaire « Nouveau client » appelle maintenant <code>CustomerService.createAccess(id, username, password)</code>, c'est-à-dire <code>POST /CUSTOMER-SERVICE/customers/{id}/access</code>. Il n'y a plus d'appel à l'ancien <code>auth-service</code>.</p>
+    </li>
+  </ol>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="assets/docs.js"></script>
+</body>
+</html>

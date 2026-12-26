@@ -45,13 +45,25 @@
       items: [
         { href: '09-postgresql.html', label: 'Migrer vers PostgreSQL', num: 9, keys: 'base de données sql postgres h2 datasource volume pgadmin persistance' },
         { href: '10-operations.html', label: 'Opérations : crédit, débit, virement', num: 10, keys: 'transaction operation credit debit transfert virement solde exception validation' },
-        { href: '11-security-backend.html', label: 'Authentification JWT (back-end)', num: 11, keys: 'auth-service login jwt token rôles admin client spring security resource server bcrypt feign' },
+        { href: '11-security-backend.html', label: 'Authentification JWT (back-end)', num: 11, keys: 'jwt token rôles admin client spring security resource server feign (remplacé par keycloak)' },
         { href: '12-security-frontend.html', label: 'Connexion, rôles & écrans (front)', num: 12, keys: 'login logout interceptor guard espace client tableau de bord formulaire nouveau client lazy loading' },
+      ],
+    },
+    {
+      title: 'Suite : crédit, Kafka & Keycloak',
+      items: [
+        { href: '13-keycloak.html', label: 'Keycloak : OIDC & OAuth2', num: 13, keys: 'keycloak oidc oauth2 pkce realm royaume jwks resource server conseiller client bot client credentials admin api keycloak-js' },
+        { href: '14-credit-service.html', label: 'Credit Service', num: 14, keys: 'demande de crédit référence statut en attente décision motif conseiller stats délai' },
+        { href: '15-kafka.html', label: 'Kafka, outbox & notifications', num: 15, keys: 'kafka kraft topic partition clé offset outbox idempotence notification-service consumer doublon rejeu' },
+        { href: '16-telegram-mcp.html', label: 'Dépôt via Telegram & MCP', num: 16, keys: 'telegram bot mcp outil tool submitCreditRequest liaison code confirmation récapitulatif chatId agent' },
+        { href: '17-angular-credits.html', label: 'Écrans crédit (Angular)', num: 17, keys: 'mes crédits notifications tableau de bord conseiller période filtre vue kafka badge' },
+        { href: '18-extensions.html', label: 'Extensions & observabilité', num: 18, keys: 'audit journal reporting-service projection cqrs zipkin tracing trace panne incident traceId suivi statut' },
       ],
     },
     {
       title: 'Référence',
       items: [
+        { href: 'demo.html', label: 'Scénarios de démonstration', icon: 'bi-play-circle', keys: 'démo scénario test consigne rejeu cloisonnement interrompu' },
         { href: 'api-reference.html', label: 'Référence API & outils MCP', icon: 'bi-braces', keys: 'endpoints rest get post json mcp tools' },
         { href: 'troubleshooting.html', label: 'Dépannage', icon: 'bi-life-preserver', keys: 'erreurs bugs 404 cors placeholder telegram eureka git push' },
       ],

@@ -1,6 +1,7 @@
 # E-Bank — lancement complet : docker compose up -d --build
-# Front : http://localhost:8080   ·   Gateway : http://localhost:9999   ·   Eureka : http://localhost:8761
-# Comptes de démo : admin / admin123 (administrateur) · amine / 1234 (client)
+# Front : http://localhost:8080 · Keycloak : http://localhost:8180 · Gateway : http://localhost:9999
+# Eureka : http://localhost:8761 · Zipkin : http://localhost:9411
+# Comptes de démo : conseiller / conseiller123 · amine / 1234 (client) — voir README
 
 name: ebank
 
@@ -14,10 +15,16 @@ x-spring-service: &spring-service
     # Chaque service s'enregistre avec l'IP de son conteneur (voir ENTRYPOINT des Dockerfiles)
     EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
     JAVA_OPTS: -XX:MaxRAMPercentage=75.0
-    # Secret partagé : auth-service signe les tokens, les autres services les vérifient
-    JWT_SECRET: ${JWT_SECRET:-ebank-dev-secret-change-me-0123456789abcdef}
     DB_USER: ${DB_USER:-ebank}
     DB_PASSWORD: ${DB_PASSWORD:-ebank}
+    # Keycloak : les clés publiques sont lues sur le réseau interne ; le navigateur obtient ses
+    # tokens via localhost:8180, d'où les deux "issuers" acceptés
+    KEYCLOAK_URL: http://keycloak:8080
+    KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ebank/protocol/openid-connect/certs
+    KEYCLOAK_ISSUERS: http://localhost:8180/realms/ebank,http://keycloak:8080/realms/ebank
+    KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/ebank/protocol/openid-connect/token
+    KAFKA_BOOTSTRAP: kafka:9092
+    ZIPKIN_URL: http://zipkin:9411/api/v2/spans
 
 x-healthcheck: &healthcheck
   interval: 10s
@@ -26,7 +33,7 @@ x-healthcheck: &healthcheck
   start_period: 30s
 
 services:
-  # ---------------------------------------------------------------- Base de données
+  # ================================================================ Données
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -38,7 +45,6 @@ services:
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # Crée customer_db, ebank_db et auth_db au premier démarrage
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ebank} -d postgres"]
@@ -46,7 +52,106 @@ services:
       timeout: 5s
       retries: 20
 
-  # ---------------------------------------------------------------- Infrastructure
+  # Crée les bases manquantes, y compris sur un volume pgdata déjà existant
+  # (init.sql ne s'exécute qu'au tout premier démarrage du volume). Ne supprime rien.
+  db-init:
+    image: postgres:17-alpine
+    networks: [ebank]
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: ${DB_USER:-ebank}
+      PGPASSWORD: ${DB_PASSWORD:-ebank}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for db in customer_db ebank_db credit_db notification_db reporting_db keycloak_db; do
+          psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$$db'" | grep -q 1 \
+            || psql -d postgres -c "CREATE DATABASE $$db" ;
+        done
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # ================================================================ Sécurité
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    restart: unless-stopped
+    networks: [ebank]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_USERNAME: ${DB_USER:-ebank}
+      KC_DB_PASSWORD: ${DB_PASSWORD:-ebank}
+      # URL vue par le navigateur ; les services l'appellent en interne via keycloak:8080
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports: ["8180:8080"]
+    volumes:
+      # Le royaume "ebank" (rôles, clients, comptes de démo) est importé s'il n'existe pas encore
+      - ./docker/keycloak:/opt/keycloak/data/import:ro
+    mem_limit: 1g
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"status": "UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+
+  # ================================================================ Messagerie
+  kafka:
+    image: apache/kafka:4.3.2
+    restart: unless-stopped
+    networks: [ebank]
+    environment:
+      # Mode KRaft : un seul nœud joue broker + contrôleur (plus de ZooKeeper)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      # Les conteneurs utilisent kafka:9092 ; un service lancé hors Docker utilise localhost:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      CLUSTER_ID: ebank-kafka-cluster-0001
+    ports: ["29092:29092"]
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 20s
+      retries: 30
+      start_period: 20s
+
+  # ================================================================ Observabilité
+  zipkin:
+    image: openzipkin/zipkin:3
+    restart: unless-stopped
+    networks: [ebank]
+    ports: ["9411:9411"]
+    mem_limit: 512m
+
+  # ================================================================ Infrastructure Spring Cloud
   discovery-service:
     <<: *spring-service
     build: ./discovery-service
@@ -74,24 +179,7 @@ services:
       <<: *healthcheck
       test: ["CMD-SHELL", "wget -qO- http://localhost:9999/actuator/health | grep -q UP"]
 
-  # ---------------------------------------------------------------- Services métier
-  auth-service:
-    <<: *spring-service
-    build: ./auth-service
-    image: ebank/auth-service
-    ports: ["8084:8084"]
-    environment:
-      <<: *spring-env
-      EUREKA_INSTANCE_HOSTNAME: auth-service
-      DB_URL: jdbc:postgresql://postgres:5432/auth_db
-    mem_limit: 512m
-    depends_on:
-      postgres: { condition: service_healthy }
-      discovery-service: { condition: service_healthy }
-    healthcheck:
-      <<: *healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health | grep -q UP"]
-
+  # ================================================================ Services métier
   customer-service:
     <<: *spring-service
     build: ./customer-service
@@ -101,10 +189,12 @@ services:
       <<: *spring-env
       EUREKA_INSTANCE_HOSTNAME: customer-service
       DB_URL: jdbc:postgresql://postgres:5432/customer_db
+      KEYCLOAK_CLIENT_SECRET: ${CUSTOMER_SERVICE_SECRET:-customer-service-secret-change-me}
     mem_limit: 512m
     depends_on:
-      postgres: { condition: service_healthy }
+      db-init: { condition: service_completed_successfully }
       discovery-service: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     healthcheck:
       <<: *healthcheck
       test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health | grep -q UP"]
@@ -118,14 +208,71 @@ services:
       <<: *spring-env
       EUREKA_INSTANCE_HOSTNAME: ebank-service
       DB_URL: jdbc:postgresql://postgres:5432/ebank_db
+      KEYCLOAK_CLIENT_SECRET: ${EBANK_SERVICE_SECRET:-ebank-service-secret-change-me}
     mem_limit: 512m
     depends_on:
-      postgres: { condition: service_healthy }
+      db-init: { condition: service_completed_successfully }
       discovery-service: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
       customer-service: { condition: service_healthy }
     healthcheck:
       <<: *healthcheck
       test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health | grep -q UP"]
+
+  credit-service:
+    <<: *spring-service
+    build: ./credit-service
+    image: ebank/credit-service
+    ports: ["8085:8085"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: credit-service
+      DB_URL: jdbc:postgresql://postgres:5432/credit_db
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+    mem_limit: 512m
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      discovery-service: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health | grep -q UP"]
+
+  notification-service:
+    <<: *spring-service
+    build: ./notification-service
+    image: ebank/notification-service
+    ports: ["8086:8086"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: notification-service
+      DB_URL: jdbc:postgresql://postgres:5432/notification_db
+    mem_limit: 512m
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      discovery-service: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8086/actuator/health | grep -q UP"]
+
+  reporting-service:
+    <<: *spring-service
+    build: ./reporting-service
+    image: ebank/reporting-service
+    ports: ["8087:8087"]
+    environment:
+      <<: *spring-env
+      EUREKA_INSTANCE_HOSTNAME: reporting-service
+      DB_URL: jdbc:postgresql://postgres:5432/reporting_db
+    mem_limit: 512m
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      discovery-service: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8087/actuator/health | grep -q UP"]
 
   ebank-bot:
     <<: *spring-service
@@ -138,24 +285,30 @@ services:
       # Outils MCP : les micro-services sont joints par leur nom de conteneur
       SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_CUSTOMER_URL: http://customer-service:8082
       SPRING_AI_MCP_CLIENT_STREAMABLEHTTP_CONNECTIONS_ACCOUNT_URL: http://ebank-service:8083
+      CREDIT_MCP_URL: http://credit-service:8085
+      KEYCLOAK_CLIENT_SECRET: ${EBANK_BOT_SECRET:-ebank-bot-secret-change-me}
       # LLM : Ollama de la machine hôte par défaut (voir .env)
       SPRING_AI_OLLAMA_BASEURL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       SPRING_AI_OLLAMA_CHAT_MODEL: ${OLLAMA_MODEL:-granite4.1:8b}
       # Bots optionnels : laisser vide pour les désactiver
       TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       DISCORD_TOKEN: ${DISCORD_TOKEN:-}
       SPRING_PROFILES_ACTIVE: ${BOT_PROFILES:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     mem_limit: 768m
     depends_on:
+      # Le bot demande son token de service à Keycloak dès le démarrage (connexion aux outils MCP)
+      keycloak: { condition: service_healthy }
       customer-service: { condition: service_healthy }
       ebank-service: { condition: service_healthy }
+      credit-service: { condition: service_healthy }
     healthcheck:
       <<: *healthcheck
       test: ["CMD-SHELL", "wget -qO- http://localhost:8050/actuator/health | grep -q UP"]
 
-  # ---------------------------------------------------------------- Front-end
+  # ================================================================ Front-end
   angular-front:
     build: ./angular-front
     image: ebank/angular-front
@@ -165,7 +318,7 @@ services:
     depends_on:
       gateway-service: { condition: service_healthy }
 
-  # ---------------------------------------------------------------- Optionnels
+  # ================================================================ Optionnels
   # Ollama dans un conteneur : docker compose --profile ollama up -d
   # puis OLLAMA_BASE_URL=http://ollama:11434 dans .env
   ollama:
@@ -177,8 +330,8 @@ services:
     volumes:
       - ollama-data:/root/.ollama
 
-  # Interface web pour explorer PostgreSQL : docker compose --profile tools up -d
-  # http://localhost:5050  (admin@ebank.ma / admin) puis serveur "postgres", utilisateur ebank
+  # Outils : docker compose --profile tools up -d
+  # pgAdmin http://localhost:5050 (admin@ebank.ma / admin) · Kafka UI http://localhost:8090
   pgadmin:
     image: dpage/pgadmin4:8
     profiles: [tools]
@@ -191,9 +344,22 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
 
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    profiles: [tools]
+    restart: unless-stopped
+    networks: [ebank]
+    ports: ["8090:8080"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ebank
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka: { condition: service_healthy }
+
 networks:
   ebank:
 
 volumes:
   pgdata:
+  kafka-data:
   ollama-data:

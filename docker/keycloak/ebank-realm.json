@@ -1,0 +1,181 @@
+{
+  "realm": "ebank",
+  "displayName": "E-Bank",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "resetPasswordAllowed": false,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 3600,
+  "roles": {
+    "realm": [
+      { "name": "CLIENT", "description": "Client E-Bank : ses comptes, ses opérations, ses demandes de crédit" },
+      { "name": "CONSEILLER", "description": "Conseiller : consultation, traitement des demandes de crédit, tableau de bord" },
+      { "name": "BOT", "description": "Compte de service du chatbot : outils MCP du service de crédit" }
+    ]
+  },
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"customerId\",\"displayName\":\"Identifiant client E-Bank\",\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "ebank-front",
+      "name": "E-Bank — application Angular",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "rootUrl": "http://localhost:8080",
+      "redirectUris": ["http://localhost:4200/*", "http://localhost:8080/*"],
+      "webOrigins": ["http://localhost:4200", "http://localhost:8080"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:4200/*##http://localhost:8080/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "customerId",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "customerId",
+            "claim.name": "customerId",
+            "jsonType.label": "long",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "ebank-service",
+      "name": "ebank-service (appels Feign internes)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "ebank-service-secret-change-me",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "customer-service",
+      "name": "customer-service (création des utilisateurs Keycloak)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "customer-service-secret-change-me",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect",
+      "defaultClientScopes": ["basic", "profile", "email", "roles", "web-origins", "acr", "kc-admin-api"]
+    },
+    {
+      "clientId": "ebank-bot",
+      "name": "ebank-bot (outils MCP du service de crédit)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "ebank-bot-secret-change-me",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect"
+    }
+  ],
+  "users": [
+    {
+      "username": "conseiller",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "conseiller@ebank.ma",
+      "firstName": "Nadia",
+      "lastName": "Conseillère",
+      "credentials": [{ "type": "password", "value": "conseiller123", "temporary": false }],
+      "realmRoles": ["CONSEILLER", "default-roles-ebank"]
+    },
+    {
+      "username": "admin",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "admin@ebank.ma",
+      "firstName": "Admin",
+      "lastName": "E-Bank",
+      "credentials": [{ "type": "password", "value": "admin123", "temporary": false }],
+      "realmRoles": ["CONSEILLER", "default-roles-ebank"]
+    },
+    {
+      "username": "mohammed",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "mohammed@gmail.com",
+      "firstName": "Mohammed",
+      "lastName": "Client",
+      "attributes": { "customerId": ["1"] },
+      "credentials": [{ "type": "password", "value": "1234", "temporary": false }],
+      "realmRoles": ["CLIENT", "default-roles-ebank"]
+    },
+    {
+      "username": "amine",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "amine@gmail.com",
+      "firstName": "Amine",
+      "lastName": "Client",
+      "attributes": { "customerId": ["2"] },
+      "credentials": [{ "type": "password", "value": "1234", "temporary": false }],
+      "realmRoles": ["CLIENT", "default-roles-ebank"]
+    },
+    {
+      "username": "yassine",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "yassine@gmail.com",
+      "firstName": "Yassine",
+      "lastName": "Client",
+      "attributes": { "customerId": ["3"] },
+      "credentials": [{ "type": "password", "value": "1234", "temporary": false }],
+      "realmRoles": ["CLIENT", "default-roles-ebank"]
+    },
+    {
+      "username": "service-account-ebank-service",
+      "enabled": true,
+      "serviceAccountClientId": "ebank-service",
+      "realmRoles": ["CONSEILLER", "default-roles-ebank"]
+    },
+    {
+      "username": "service-account-ebank-bot",
+      "enabled": true,
+      "serviceAccountClientId": "ebank-bot",
+      "realmRoles": ["BOT", "default-roles-ebank"]
+    },
+    {
+      "username": "service-account-customer-service",
+      "enabled": true,
+      "serviceAccountClientId": "customer-service",
+      "realmRoles": ["default-roles-ebank"],
+      "clientRoles": {
+        "realm-management": ["manage-users", "view-users", "query-users", "view-realm"]
+      }
+    }
+  ]
+}

@@ -7,25 +7,17 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
-import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-
 /**
- * customer-service est un "resource server" : il ne crée pas de tokens,
- * il vérifie ceux signés par auth-service avec le secret partagé (HS256).
+ * customer-service est un "resource server" OAuth 2.0 : il vérifie les tokens émis par Keycloak.
+ * - CONSEILLER : liste, création des clients et de leurs accès Keycloak
+ * - CLIENT : lecture de SA fiche (vérifiée dans le controller)
+ * - BOT (compte de service du chatbot) : outils MCP uniquement
  */
 @Configuration
 public class SecurityConfig {
-
-    @Value("${jwt.secret}")
-    private String secret;
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -34,30 +26,22 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .headers(h -> h.frameOptions(f -> f.sameOrigin())) // console H2
                 .authorizeHttpRequests(auth -> auth
-                        // Outils MCP (agent IA, réseau interne), santé, documentation
-                        .requestMatchers("/mcp/**", "/actuator/**", "/swagger-ui/**", "/swagger-ui.html",
+                        // Santé, documentation
+                        .requestMatchers("/actuator/**", "/swagger-ui/**", "/swagger-ui.html",
                                 "/v3/api-docs/**", "/h2-console/**").permitAll()
+                        // Outils MCP : réservés au compte de service du chatbot (client_credentials, rôle BOT)
+                        .requestMatchers("/mcp/**").hasRole("BOT")
                         // Un client peut lire SA fiche (vérifié dans le controller)
                         .requestMatchers(HttpMethod.GET, "/customers/{id}").authenticated()
-                        // Tout le reste (liste, création) : administrateur
-                        .anyRequest().hasRole("ADMIN"))
-                .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(jwtAuthenticationConverter())))
+                        // Tout le reste (liste, création, accès) : conseiller
+                        .anyRequest().hasRole("CONSEILLER"))
+                .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(KeycloakJwt.converter())))
                 .build();
     }
 
     @Bean
-    JwtDecoder jwtDecoder() {
-        SecretKeySpec key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
-        return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
-    }
-
-    /** Le claim "roles": ["ADMIN"] devient l'autorité ROLE_ADMIN. */
-    private JwtAuthenticationConverter jwtAuthenticationConverter() {
-        JwtGrantedAuthoritiesConverter roles = new JwtGrantedAuthoritiesConverter();
-        roles.setAuthoritiesClaimName("roles");
-        roles.setAuthorityPrefix("ROLE_");
-        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(roles);
-        return converter;
+    JwtDecoder jwtDecoder(@Value("${keycloak.jwk-set-uri}") String jwkSetUri,
+                          @Value("${keycloak.issuers}") String issuers) {
+        return KeycloakJwt.decoder(jwkSetUri, issuers);
     }
 }

@@ -7,31 +7,32 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 
 import java.util.Objects;
 
-/** Informations sur l'utilisateur connecté, lues dans son token JWT. */
+/** Informations sur l'utilisateur connecté, lues dans son token Keycloak. */
 public final class CurrentUser {
 
     private CurrentUser() {
     }
 
-    public static boolean isAdmin() {
+    public static boolean isConseiller() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+                .anyMatch(a -> "ROLE_CONSEILLER".equals(a.getAuthority()));
     }
 
-    /** Claim "customerId" du token (null pour un administrateur). */
+    /** Claim "customerId" du token (ajouté par Keycloak à partir de l'attribut de l'utilisateur ; null pour un conseiller). */
     public static Long customerId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth instanceof JwtAuthenticationToken token
-                && token.getToken().getClaim("customerId") instanceof Number n) {
-            return n.longValue();
+        if (auth instanceof JwtAuthenticationToken token) {
+            Object claim = token.getToken().getClaim("customerId");
+            if (claim instanceof Number n) return n.longValue();
+            if (claim instanceof String s && s.matches("\\d+")) return Long.parseLong(s);
         }
         return null;
     }
 
-    /** Un administrateur accède à tout ; un client uniquement à ses propres données. */
+    /** Un conseiller accède à tout ; un client uniquement à ses propres données. */
     public static void checkCustomerAccess(Long customerId) {
-        if (!isAdmin() && !Objects.equals(customerId(), customerId)) {
+        if (!isConseiller() && !Objects.equals(customerId(), customerId)) {
             throw new AccessDeniedException("Accès refusé : ces données appartiennent à un autre client");
         }
     }

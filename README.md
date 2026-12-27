@@ -30,9 +30,11 @@ Application bancaire construite en **micro-services**. Elle gère des **clients*
 
 ## Démonstration vidéo
 
-[![Regarder la démonstration d'E-Bank](screenshots/demo-ebank.jpg)](screenshots/demo-ebank.mp4)
 
-*Cliquer sur l'image pour ouvrir la vidéo (5 min 17).*
+
+https://github.com/user-attachments/assets/cefa53ff-115a-49a0-b1ad-082b07196d4f
+
+
 
 ---
 

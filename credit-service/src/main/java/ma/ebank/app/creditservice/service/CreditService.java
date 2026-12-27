@@ -104,6 +104,17 @@ public class CreditService {
         return repository.search(status, channel, start(from), end(to)).stream().map(CreditRequestDto::of).toList();
     }
 
+    /** Un client ne peut être supprimé que si toutes ses demandes ont été traitées (409 sinon). */
+    @Transactional(readOnly = true)
+    public void checkNoPending(Long customerId) {
+        long pending = repository.countByCustomerIdAndStatus(customerId, CreditStatus.PENDING);
+        if (pending > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, pending == 1
+                    ? "Suppression refusée : ce client a une demande de crédit en attente. Traitez-la d'abord."
+                    : "Suppression refusée : ce client a " + pending + " demandes de crédit en attente. Traitez-les d'abord.");
+        }
+    }
+
     /** Indicateurs du tableau de bord sur la période de dépôt [from, to] (bornes incluses, facultatives). */
     @Transactional(readOnly = true)
     public CreditStats stats(LocalDate from, LocalDate to) {

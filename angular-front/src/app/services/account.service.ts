@@ -28,4 +28,9 @@ export class AccountService {
   saveAccount(account: Account): Observable<Account> {
     return this.http.post<Account>(`${EBANK_SERVICE_URL}/accounts`, account);
   }
+
+  /** ADMIN — erreur 409 si le solde n'est pas nul */
+  deleteAccount(id: string): Observable<void> {
+    return this.http.delete<void>(`${EBANK_SERVICE_URL}/accounts/${id}`);
+  }
 }

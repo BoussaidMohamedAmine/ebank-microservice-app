@@ -40,7 +40,8 @@
     <tbody>
       <tr><td><span class="badge green">public</span></td><td>Sans jeton</td></tr>
       <tr><td><span class="badge blue">connecté</span></td><td>N'importe quel jeton valide</td></tr>
-      <tr><td><span class="badge">CONSEILLER</span></td><td>Rôle conseiller (ex-ADMIN)</td></tr>
+      <tr><td><span class="badge">CONSEILLER</span></td><td>Rôle conseiller</td></tr>
+      <tr><td><span class="badge">ADMIN</span></td><td>Administrateur : un conseiller qui peut aussi supprimer des comptes et des clients</td></tr>
       <tr><td><span class="badge orange">titulaire</span></td><td>CONSEILLER, ou le client propriétaire de la donnée</td></tr>
       <tr><td><span class="badge orange">CLIENT</span></td><td>Utilisateur rattaché à un client (<code>customerId</code> dans le jeton)</td></tr>
       <tr><td><span class="badge green">CLIENT titulaire</span></td><td>Uniquement le client propriétaire (un conseiller reçoit 403)</td></tr>
@@ -93,6 +94,7 @@
       <tr><td>GET</td><td><code>/customers</code></td><td><span class="badge">CONSEILLER</span></td><td>Liste des clients</td></tr>
       <tr><td>GET</td><td><code>/customers/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Un client (404 si inconnu)</td></tr>
       <tr><td>POST</td><td><code>/customers</code></td><td><span class="badge">CONSEILLER</span></td><td><code>{name, email}</code> → 201 ; 400 si e-mail invalide</td></tr>
+      <tr><td>DELETE</td><td><code>/customers/{id}</code></td><td><span class="badge">ADMIN</span></td><td>Fiche, accès Keycloak et liaison Telegram → 204 ; 409 s'il reste un compte ou une demande de crédit en attente</td></tr>
     </tbody>
   </table>
 
@@ -106,6 +108,7 @@
       <tr><td>GET</td><td><code>/accounts/customer/{id}</code></td><td><span class="badge orange">titulaire</span></td><td>Comptes d'un client</td></tr>
       <tr><td>GET</td><td><code>/me/accounts</code></td><td><span class="badge orange">CLIENT</span></td><td>Comptes du client connecté</td></tr>
       <tr><td>POST</td><td><code>/accounts</code></td><td><span class="badge">CONSEILLER</span></td><td><code>{type, balance, customerId}</code> → 201 (id et date générés)</td></tr>
+      <tr><td>DELETE</td><td><code>/accounts/{id}</code></td><td><span class="badge">ADMIN</span></td><td>→ 204 ; 409 si le solde n'est pas nul</td></tr>
     </tbody>
   </table>
   <h3>Opérations</h3>
@@ -194,11 +197,10 @@
     <tbody>
       <tr><td><code>type</code> (compte)</td><td><code>CURRENT-ACCOUNT</code> (Courant), <code>SAVING-ACCOUNT</code> (Épargne)</td></tr>
       <tr><td><code>type</code> (opération)</td><td><code>CREDIT</code>, <code>DEBIT</code></td></tr>
-      <tr><td>Rôles Keycloak</td><td><code>CLIENT</code>, <code>CONSEILLER</code>, <code>BOT</code></td></tr>
+      <tr><td>Rôles Keycloak</td><td><code>CLIENT</code>, <code>CONSEILLER</code>, <code>ADMIN</code>, <code>BOT</code></td></tr>
       <tr><td><code>status</code> (crédit)</td><td><code>PENDING</code> (En attente), <code>ACCEPTED</code>, <code>REJECTED</code></td></tr>
       <tr><td><code>channel</code> (crédit)</td><td><code>WEB</code>, <code>TELEGRAM</code></td></tr>
-      <tr><td>Comptes de démo</td><td><code>admin</code>/<code>admin123</code> · <code>mohammed</code>, <code>amine</code>, <code>yassine</code>/<code>1234</code> (clients 1, 2, 3)</td></tr>
-      <tr><td>Données de démo</td><td>4 comptes par client, 3 opérations par compte, 1 virement</td></tr>
+      <tr><td>Comptes fournis</td><td><code>admin</code>/<code>admin123</code> · <code>conseiller</code>/<code>conseiller123</code> ; aucun client ni compte bancaire au départ</td></tr>
     </tbody>
   </table>
 </main>

@@ -6,7 +6,9 @@ import { catchError, forkJoin, of } from 'rxjs';
 import { Account, Customer, RequestStatus } from '../model/account.model';
 import { CustomerService } from '../services/customer.service';
 import { AccountService } from '../services/account.service';
+import { AuthService } from '../services/auth.service';
 import { Avatar } from '../shared/avatar';
+import { ConfirmDelete } from '../shared/confirm-delete';
 import { accountLabel, accountPill, errorMessage } from '../shared/account-type';
 
 interface CustomerRow extends Customer {
@@ -15,7 +17,7 @@ interface CustomerRow extends Customer {
 }
 
 @Component({
-  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, Avatar],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, Avatar, ConfirmDelete],
   selector: 'app-customers',
   templateUrl: './customers.html',
   styleUrl: './customers.css',
@@ -24,6 +26,7 @@ export class Customers implements OnInit {
   private customerService = inject(CustomerService);
   private accountService = inject(AccountService);
   private router = inject(Router);
+  protected readonly auth = inject(AuthService);
 
   protected readonly RequestStatus = RequestStatus;
   protected readonly label = accountLabel;
@@ -165,6 +168,41 @@ export class Customers implements OnInit {
       this.selectedId.set(customer.id);
       this.router.navigate([], { queryParams: { id: customer.id }, replaceUrl: true });
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Supprimer un client (administrateur)
+  // ------------------------------------------------------------------
+  toDelete = signal<CustomerRow | null>(null);
+  deleting = signal(false);
+  deleteError = signal('');
+
+  askDelete(customer: CustomerRow) {
+    this.deleteError.set('');
+    this.toDelete.set(customer);
+  }
+
+  customerBlocked(customer: CustomerRow): string {
+    const n = customer.accounts.length;
+    return n ? `Ce client a encore ${n} compte${n > 1 ? 's' : ''}. Supprimez d'abord ses comptes, une fois leur solde à zéro.` : '';
+  }
+
+  deleteCustomer(customer: CustomerRow) {
+    this.deleting.set(true);
+    this.deleteError.set('');
+    this.customerService.deleteCustomer(customer.id!).subscribe({
+      next: () => {
+        this.deleting.set(false);
+        this.toDelete.set(null);
+        this.close();
+        this.notice.set(`Client « ${customer.name} » supprimé.`);
+        this.load();
+      },
+      error: (err) => {
+        this.deleting.set(false);
+        this.deleteError.set(errorMessage(err));
+      },
+    });
   }
 
   // ------------------------------------------------------------------

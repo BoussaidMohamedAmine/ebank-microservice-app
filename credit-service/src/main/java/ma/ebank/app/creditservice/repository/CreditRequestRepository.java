@@ -17,6 +17,8 @@ public interface CreditRequestRepository extends JpaRepository<CreditRequest, Lo
 
     List<CreditRequest> findByCustomerIdOrderByCreatedAtDesc(Long customerId);
 
+    long countByCustomerIdAndStatus(Long customerId, CreditStatus status);
+
     /** Filtres optionnels du conseiller : statut, canal, période de dépôt [from, to[. */
     @Query("""
             select c from CreditRequest c

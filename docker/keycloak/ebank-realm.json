@@ -2,6 +2,10 @@
   "realm": "ebank",
   "displayName": "E-Bank",
   "enabled": true,
+  "loginTheme": "ebank",
+  "internationalizationEnabled": true,
+  "supportedLocales": ["fr"],
+  "defaultLocale": "fr",
   "sslRequired": "none",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
@@ -12,6 +16,7 @@
     "realm": [
       { "name": "CLIENT", "description": "Client E-Bank : ses comptes, ses opérations, ses demandes de crédit" },
       { "name": "CONSEILLER", "description": "Conseiller : consultation, traitement des demandes de crédit, tableau de bord" },
+      { "name": "ADMIN", "description": "Administrateur : suppression des comptes et des clients" },
       { "name": "BOT", "description": "Compte de service du chatbot : outils MCP du service de crédit" }
     ]
   },
@@ -121,40 +126,7 @@
       "firstName": "Admin",
       "lastName": "E-Bank",
       "credentials": [{ "type": "password", "value": "admin123", "temporary": false }],
-      "realmRoles": ["CONSEILLER", "default-roles-ebank"]
-    },
-    {
-      "username": "mohammed",
-      "enabled": true,
-      "emailVerified": true,
-      "email": "mohammed@gmail.com",
-      "firstName": "Mohammed",
-      "lastName": "Client",
-      "attributes": { "customerId": ["1"] },
-      "credentials": [{ "type": "password", "value": "1234", "temporary": false }],
-      "realmRoles": ["CLIENT", "default-roles-ebank"]
-    },
-    {
-      "username": "amine",
-      "enabled": true,
-      "emailVerified": true,
-      "email": "amine@gmail.com",
-      "firstName": "Amine",
-      "lastName": "Client",
-      "attributes": { "customerId": ["2"] },
-      "credentials": [{ "type": "password", "value": "1234", "temporary": false }],
-      "realmRoles": ["CLIENT", "default-roles-ebank"]
-    },
-    {
-      "username": "yassine",
-      "enabled": true,
-      "emailVerified": true,
-      "email": "yassine@gmail.com",
-      "firstName": "Yassine",
-      "lastName": "Client",
-      "attributes": { "customerId": ["3"] },
-      "credentials": [{ "type": "password", "value": "1234", "temporary": false }],
-      "realmRoles": ["CLIENT", "default-roles-ebank"]
+      "realmRoles": ["ADMIN", "CONSEILLER", "default-roles-ebank"]
     },
     {
       "username": "service-account-ebank-service",

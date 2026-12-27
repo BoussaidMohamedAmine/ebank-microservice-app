@@ -69,6 +69,12 @@ public class TelegramLinkService {
         links.deleteByCustomerId(customerId);
     }
 
+    /** Client supprimé : ni sa conversation Telegram ni un code en cours ne doivent rester utilisables. */
+    public void forget(Long customerId) {
+        links.deleteByCustomerId(customerId);
+        codes.deleteByCustomerIdAndUsedAtIsNull(customerId);
+    }
+
     /** Appelé par le bot (outil MCP) quand le client envoie /start CODE. */
     public TelegramLink link(String rawCode, Long chatId, String telegramUsername) {
         String value = rawCode == null ? "" : rawCode.trim().toUpperCase();

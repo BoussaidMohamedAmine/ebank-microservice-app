@@ -18,11 +18,14 @@ export class AuthService {
   private readonly _user = signal<AuthUser | null>(null);
   /** Keycloak injoignable au démarrage : la page d'accueil l'affiche. */
   readonly unavailable = signal(false);
+  /** Connecté à Keycloak, mais sans rôle E-Bank : pas de retour automatique vers la connexion (boucle sans fin). */
+  readonly noRole = signal(false);
 
   readonly user = this._user.asReadonly();
   readonly isLoggedIn = computed(() => !!this._user());
   readonly isConseiller = computed(() => this._user()?.role === 'CONSEILLER');
   readonly isClient = computed(() => this._user()?.role === 'CLIENT');
+  readonly isAdmin = computed(() => !!this._user()?.admin);
   readonly displayName = computed(() => this._user()?.fullName || this._user()?.username || '');
 
   /** Appelé au démarrage de l'application (provideAppInitializer). */
@@ -48,6 +51,11 @@ export class AuthService {
   /** Redirige vers la page de connexion Keycloak, puis revient sur l'application. */
   login(redirectPath = '/') {
     return this.keycloak.login({ redirectUri: `${location.origin}${redirectPath}` });
+  }
+
+  /** Comme login(), mais sans laisser /login dans l'historique : le bouton « Précédent » n'y revient pas. */
+  async replaceWithLogin(redirectPath = '/') {
+    location.replace(await this.keycloak.createLoginUrl({ redirectUri: `${location.origin}${redirectPath}` }));
   }
 
   logout() {
@@ -81,6 +89,7 @@ export class AuthService {
       // Utilisateur Keycloak sans rôle E-Bank : on ne l'admet pas dans l'application
       this.clear();
       this.unavailable.set(false);
+      this.noRole.set(true);
       return;
     }
     const customerId = t['customerId'] != null ? Number(t['customerId']) : null;
@@ -88,6 +97,7 @@ export class AuthService {
       id: 0,
       username: t['preferred_username'],
       role,
+      admin: roles.includes('ADMIN'),
       customerId,
       fullName: t['name'] || t['preferred_username'],
     });

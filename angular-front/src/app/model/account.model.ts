@@ -62,6 +62,8 @@ export interface AuthUser {
   id: number;
   username: string;
   role: Role;
+  /** Conseiller qui a aussi le rôle ADMIN : peut supprimer des comptes et des clients */
+  admin?: boolean;
   customerId?: number | null;
   fullName?: string;
 }

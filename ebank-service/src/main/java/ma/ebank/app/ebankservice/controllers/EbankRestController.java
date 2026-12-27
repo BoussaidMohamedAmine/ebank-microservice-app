@@ -53,4 +53,11 @@ public class EbankRestController {
     public BankAccount saveBankAccount(@RequestBody BankAccount bankAccount) {
         return this.bankAccountService.saveBankAccount(bankAccount);
     }
+
+    /** ADMIN uniquement (voir SecurityConfig) : suppression d'un compte au solde nul, 409 sinon. */
+    @DeleteMapping("/accounts/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteBankAccount(@PathVariable String id) {
+        this.bankAccountService.deleteBankAccount(id);
+    }
 }

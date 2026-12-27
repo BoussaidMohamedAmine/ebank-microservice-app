@@ -11,4 +11,6 @@ public interface BankAccountService {
     public List<BankAccount> findByCustomerId(Long customerId);
     public BankAccount getBankAccountById(String bankAccountId);
     public BankAccount saveBankAccount(BankAccount bankAccount);
+    /** Supprime un compte vide ; ses opérations restent dans l'historique. */
+    public void deleteBankAccount(String bankAccountId);
 }

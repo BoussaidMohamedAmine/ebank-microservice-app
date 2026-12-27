@@ -230,6 +230,25 @@ textarea {
   color: var(--violet-700);
 }
 
+.btn-danger {
+  background: var(--red);
+  color: #fff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+
+.btn-ghost.danger {
+  color: var(--red);
+}
+
+.btn-ghost.danger:hover:not(:disabled) {
+  background: var(--red-bg);
+  border-color: var(--red);
+  color: var(--red);
+}
+
 .btn-icon {
   width: 34px;
   height: 34px;

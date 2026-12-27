@@ -134,6 +134,9 @@
                   </div>
                 </form>
               }
+              @if (auth.isAdmin()) {
+                <button type="button" class="btn btn-ghost full danger delete-customer" (click)="askDelete(c)"><i class="bi bi-trash3"></i> Supprimer le client</button>
+              }
             </div>
           </aside>
         }
@@ -197,4 +200,11 @@
       </div>
     </form>
   </div>
+}
+
+@if (toDelete(); as c) {
+  <app-confirm-delete heading="Supprimer ce client ?" [blocked]="customerBlocked(c)" [busy]="deleting()" [error]="deleteError()"
+    (confirmed)="deleteCustomer(c)" (cancelled)="toDelete.set(null)">
+    <span><strong>{{ c.name }}</strong> ({{ c.email }}) : sa fiche et son accès à l'espace client seront supprimés, et son Telegram délié.</span>
+  </app-confirm-delete>
 }

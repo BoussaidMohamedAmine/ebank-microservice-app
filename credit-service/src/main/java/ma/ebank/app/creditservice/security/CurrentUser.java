@@ -22,8 +22,17 @@ public final class CurrentUser {
     }
 
     public static boolean isConseiller() {
+        return hasRole("CONSEILLER");
+    }
+
+    /** Utilisé par les outils MCP, qui partagent l'adresse /mcp mais pas les mêmes droits. */
+    public static void requireRole(String role) {
+        if (!hasRole(role)) throw new AccessDeniedException("Accès refusé : cet outil est réservé au rôle " + role);
+    }
+
+    private static boolean hasRole(String role) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_CONSEILLER".equals(a.getAuthority()));
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> ("ROLE_" + role).equals(a.getAuthority()));
     }
 
     public static String username() {

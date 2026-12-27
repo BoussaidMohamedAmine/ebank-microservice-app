@@ -10,9 +10,10 @@ Application bancaire construite en **micro-services**. Elle gère des **clients*
 
 ## Sommaire
 
+- [Démonstration vidéo](#démonstration-vidéo)
 - [Fonctionnalités](#fonctionnalités)
 - [Démarrage rapide](#démarrage-rapide)
-- [Comptes de démonstration](#comptes-de-démonstration)
+- [Comptes fournis](#comptes-fournis)
 - [Architecture](#architecture)
 - [Les micro-services](#les-micro-services)
 - [Sécurité : Keycloak](#sécurité--keycloak)
@@ -27,12 +28,21 @@ Application bancaire construite en **micro-services**. Elle gère des **clients*
 
 ---
 
+## Démonstration vidéo
+
+[![Regarder la démonstration d'E-Bank](screenshots/demo-ebank.jpg)](screenshots/demo-ebank.mp4)
+
+*Cliquer sur l'image pour ouvrir la vidéo (5 min 17).*
+
+---
+
 ## Fonctionnalités
 
 | Rôle | Peut | Ne peut pas |
 | ---- | ---- | ----------- |
 | **Client** | Consulter ses comptes · faire ses opérations (crédit, débit, virement) · **déposer une demande de crédit** (Angular ou Telegram) · suivre **ses** demandes · lire ses **notifications** · lier son compte Telegram | Voir les demandes d'un autre client · accéder au tableau de bord · décider d'une demande |
 | **Conseiller** | Consulter les clients, comptes et opérations · créer un client et son compte Keycloak · **voir et traiter les demandes de crédit** (acceptation ou refus avec motif, décision définitive) · **tableau de bord** · journal d'audit · assistant IA | Faire une opération sur le compte d'un client · déposer une demande de crédit |
+| **Administrateur** | Tout ce que fait le conseiller · **supprimer un compte** au solde nul · **supprimer un client** sans compte ni demande de crédit en attente (fiche, accès Keycloak et liaison Telegram) | Supprimer un compte qui contient encore de l'argent |
 
 Chaque demande de crédit reçoit une **référence** (`CR-2026-000001`) et le statut **« En attente »**. Elle est rattachée à l'**identité vérifiée** du client, quel que soit le canal.
 
@@ -71,17 +81,18 @@ L'agent IA a besoin d'**Ollama** : `ollama pull granite4.1:8b` puis `ollama serv
 
 ---
 
-## Comptes de démonstration
+## Comptes fournis
 
-Les comptes sont créés automatiquement à l'import du royaume Keycloak `ebank` ([`docker/keycloak/ebank-realm.json`](docker/keycloak/ebank-realm.json)).
+L'application démarre **sans aucun client ni compte bancaire**. Seuls les deux comptes du personnel sont créés, à l'import du royaume Keycloak `ebank` ([`docker/keycloak/ebank-realm.json`](docker/keycloak/ebank-realm.json)).
 
-| Identifiant | Mot de passe | Rôle Keycloak | Client rattaché |
-| ----------- | ------------ | ------------- | --------------- |
-| `conseiller` | `conseiller123` | CONSEILLER | — |
-| `admin` | `admin123` | CONSEILLER | — |
-| `amine` | `1234` | CLIENT | Amine (`customerId` 2) |
-| `mohammed` | `1234` | CLIENT | Mohammed (`customerId` 1) |
-| `yassine` | `1234` | CLIENT | Yassine (`customerId` 3) |
+| Identifiant | Mot de passe | Rôle Keycloak |
+| ----------- | ------------ | ------------- |
+| `conseiller` | `conseiller123` | CONSEILLER |
+| `admin` | `admin123` | CONSEILLER + ADMIN |
+
+**Créer un client** : se connecter en `admin` ou `conseiller` → **Clients** → *Nouveau client* (nom, e-mail, identifiant et mot de passe), puis *Ouvrir un compte* avec un solde initial.
+
+**Installation plus ancienne** : elle contient peut-être encore les clients de démonstration Mohammed, Amine et Yassine. Après `docker compose up -d --build`, lancer [`docker/nettoyage-demo/nettoyer.cmd`](docker/nettoyage-demo/nettoyer.cmd) (Windows) : il affiche ce qui serait effacé, puis demande confirmation. Les autres clients sont conservés. Pour effacer d'autres clients, quel que soit leur solde, lui donner leurs e-mails : `nettoyer.cmd client1@exemple.ma client2@exemple.ma`.
 
 Console Keycloak : `admin` / `admin` (variables `KEYCLOAK_ADMIN` et `KEYCLOAK_ADMIN_PASSWORD`).
 
@@ -165,10 +176,13 @@ Le guide contient aussi un schéma détaillé (page *Architecture*) et le dérou
 | POST | `/credits/{reference}/decision` | CONSEILLER | `{decision: ACCEPTED/REJECTED, reason}`. Une demande déjà traitée renvoie `409` |
 | GET | `/credits/{reference}/events` | CONSEILLER | Événements publiés pour la demande |
 | POST | `/credits/events/{eventId}/replay` | CONSEILLER | Démo : republie le **même** événement |
+| DELETE | `/credits/customers/{customerId}` | ADMIN | Appelé par customer-service avant de supprimer un client : `409` si une demande est en attente, sinon délie son Telegram |
 | POST / GET / DELETE | `/telegram/link-code`, `/telegram/link` | CLIENT | Code de liaison Telegram (8 caractères, valable 10 min), état, suppression |
-| — | `/mcp` | BOT | Serveur MCP (outils ci-dessous) |
+| — | `/mcp` | BOT ou CONSEILLER, selon l'outil | Serveur MCP (outils ci-dessous) |
 
-Outils MCP : `linkTelegramAccount`, `getTelegramIdentity`, `submitCreditRequest`, `listMyCreditRequests`. Tous reçoivent le `chatId`, que le serveur résout en client grâce à la table de liaison.
+Outils MCP du bot Telegram (rôle `BOT`) : `linkTelegramAccount`, `getTelegramIdentity`, `submitCreditRequest`, `listMyCreditRequests`. Tous reçoivent le `chatId`, que le serveur résout en client grâce à la table de liaison.
+
+Outils MCP de l'assistant web (rôle `CONSEILLER`) : `searchCreditRequests` (toutes les demandes, ou par statut, canal ou client) et `getCreditRequest` (une référence). Consultation seulement.
 
 Règles métier : montant de 1 000 à 2 000 000 MAD, durée de 6 à 360 mois. Le motif est obligatoire (3 à 500 caractères) et la décision est **définitive**, grâce à un contrôle d'état et à un verrou optimiste `@Version`.
 
@@ -179,17 +193,18 @@ Règles métier : montant de 1 000 à 2 000 000 MAD, durée de 6 à 360 mois. Le
 | Élément | Configuration |
 | ------- | ------------- |
 | Royaume | `ebank`, importé au démarrage (`--import-realm`) |
-| Rôles | `CLIENT`, `CONSEILLER`, `BOT` (rôles de royaume) |
+| Rôles | `CLIENT`, `CONSEILLER`, `ADMIN`, `BOT` (rôles de royaume). Le service `keycloak-config` ajoute `ADMIN` à un royaume déjà importé, sans toucher aux comptes |
 | Client `ebank-front` | Public, *authorization code* + **PKCE S256** (Angular, `keycloak-js`) |
-| Client `ebank-bot` | Confidentiel, *client credentials*, rôle `BOT`. C'est le seul autorisé à appeler `/mcp` (credit-service, customer-service, ebank-service) |
+| Client `ebank-bot` | Confidentiel, *client credentials*, rôle `BOT`. C'est le seul autorisé à appeler `/mcp` de customer-service et d'ebank-service. Sur credit-service, `/mcp` accepte aussi un conseiller connecté, et chaque outil vérifie son rôle |
 | Client `ebank-service` | Confidentiel, *client credentials* (appels Feign internes) |
 | Client `customer-service` | Confidentiel. Son compte de service a les rôles `manage-users` et `view-users`, pour créer les utilisateurs « client » |
 | Attribut `customerId` | Attribut d'utilisateur, copié dans le jeton par un *mapper* |
 
-- **Angular** : la page de connexion est celle de Keycloak (`check-sso` + PKCE), donc Angular ne voit jamais le mot de passe. Le jeton est rafraîchi avant chaque appel par l'intercepteur.
+- **Angular** : la page de connexion est celle de Keycloak (`check-sso` + PKCE), aux couleurs d'E-Bank grâce au thème [`docker/keycloak-theme/ebank`](docker/keycloak-theme/ebank). Angular ne voit donc jamais le mot de passe. Le jeton est rafraîchi avant chaque appel par l'intercepteur.
 - **Chaque micro-service** est un *resource server* OAuth2 (Spring Security). Il vérifie la signature du jeton par **JWKS**, son émetteur et son expiration. Il transforme `realm_access.roles` en autorités `ROLE_*`.
 - **Les droits sont vérifiés côté serveur** : rôle par endpoint (`SecurityConfig`), puis appartenance de la donnée (`CurrentUser.checkCustomerAccess`). Un client qui demande la référence d'un autre client reçoit `403`. Les guards Angular ne servent qu'au confort.
 - **Nouveau client** : le conseiller crée la fiche puis l'accès. customer-service appelle l'**API d'administration Keycloak** : il crée l'utilisateur, l'attribut `customerId` et le rôle `CLIENT`.
+- **Suppression (rôle `ADMIN`)** : `DELETE /EBANK-SERVICE/accounts/{id}` et `DELETE /CUSTOMER-SERVICE/customers/{id}`. customer-service interroge ebank-service et credit-service (OpenFeign, jeton de l'administrateur) ; si l'un des deux ne répond pas, rien n'est supprimé. Les opérations et les demandes de crédit déjà traitées restent dans l'historique. Un client connecté au moment de sa suppression garde un jeton valable au plus 15 minutes.
 
 ---
 
@@ -240,7 +255,7 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
 4. **Confirmation explicite** : seul un clic sur *Confirmer*, ou le mot « confirmer », déclenche l'appel MCP `submitCreditRequest`. Le bot renvoie alors la **référence**.
 5. **Échange interrompu** : sans confirmation, le brouillon expire au bout de 10 minutes et **rien n'est créé**. *Annuler* le supprime aussitôt.
 
-Garanties : le `chatId` est passé à l'outil **par le code**, jamais choisi par le LLM. L'agent Telegram n'a accès à aucun outil d'administration. L'endpoint `/mcp` exige le rôle `BOT`. Le bot n'accepte que les **conversations privées** : dans un groupe, le `chatId` est partagé par tous les membres.
+Garanties : le `chatId` est passé à l'outil **par le code**, jamais choisi par le LLM. L'agent Telegram n'a accès à aucun outil d'administration. L'assistant web du conseiller, lui, peut **consulter** toutes les demandes : l'agent IA choisit l'outil MCP `searchCreditRequests` ou `getCreditRequest`, appelé avec le **jeton du conseiller connecté**. Chaque outil MCP vérifie son rôle : le bot Telegram (`BOT`) ne peut pas lire les demandes de tous les clients. Le résultat de l'outil est affiché tel quel, sans être réécrit par le modèle. Le bot n'accepte que les **conversations privées** : dans un groupe, le `chatId` est partagé par tous les membres.
 
 ---
 
@@ -251,7 +266,7 @@ Les quatre extensions proposées sont réalisées.
 | Extension | Réalisation |
 | --------- | ----------- |
 | **Journal d'audit** | reporting-service (groupe `audit-journal`) enregistre chaque événement des deux topics, avec sa partition et son offset. Le conseiller consulte l'historique d'une référence dans le panneau de détail. Endpoint `GET /REPORTING-SERVICE/audit/{reference}` |
-| **Tableau de bord alimenté par Kafka** | reporting-service (groupe `dashboard-view`) maintient une vue de lecture des demandes, construite uniquement à partir des événements. La carte « Vue Kafka » du tableau de bord la compare en direct aux chiffres de credit-service |
+| **Tableau de bord alimenté par Kafka** | reporting-service (groupe `dashboard-view`) maintient une vue de lecture des demandes, construite uniquement à partir des événements. La carte « Suivi en temps réel » du tableau de bord la compare en direct aux chiffres de credit-service |
 | **Suivi du statut sur Telegram (MCP)** | « Où en sont mes demandes ? » : l'agent appelle l'outil `listMyCreditRequests` (MCP `listMyCreditRequests`) et ne liste que les demandes du client lié |
 | **Observabilité** | Micrometer Tracing + **Zipkin**. Le contexte de trace est propagé du bot à credit-service par l'en-tête de l'appel MCP. La publication Kafka, faite ensuite par le relais de l'outbox, forme une trace séparée. Si credit-service est arrêté, le bot répond par un message clair avec le **numéro d'incident** (traceId), retrouvable dans Zipkin |
 
@@ -260,6 +275,8 @@ Les quatre extensions proposées sont réalisées.
 ## Scénarios de démonstration
 
 Lancer la stack (`docker compose up -d --build`) puis ouvrir http://localhost:8080.
+
+**Préparation** : en `conseiller` / `conseiller123` → **Clients** → *Nouveau client*, créer deux clients, Amine (identifiant `amine`, mot de passe `1234`) et Mohammed (`mohammed` / `1234`).
 
 **1. Dépôt depuis Angular et depuis Telegram par le même client, puis traitement de la demande Telegram**
 1. Se connecter en `amine` / `1234` → **Mes crédits** → montant 50 000, durée 48 mois → *Vérifier ma demande* → récapitulatif → **Confirmer le dépôt**. La référence s'affiche.
@@ -298,7 +315,7 @@ docker compose stop credit-service
 - Si le service a reçu la demande mais répond trop tard (plus de 15 s), le bot ne peut pas savoir si elle est enregistrée : il invite le client à vérifier ses demandes avant de recommencer.
 - Ouvrir Zipkin (http://localhost:9411) et rechercher le traceId : on voit le span `mcp submitCreditRequest` du bot, en erreur. Une fois le service relancé (`docker compose start credit-service`), un appel réussi montre la trace bot → credit-service. L'envoi vers Kafka est fait ensuite par le relais de l'outbox : il apparaît dans une trace séparée (`credit.requested send`).
 
-**Vérifications en ligne de commande** (jeton obtenu directement auprès de Keycloak) :
+**Vérifications en ligne de commande** (jeton obtenu directement auprès de Keycloak, avec le client `amine` créé en préparation) :
 
 ```bash
 KC=http://localhost:8180/realms/ebank/protocol/openid-connect/token
@@ -317,9 +334,9 @@ curl -s -o /dev/null -w "%{http_code}\n" $G/credits/stats -H "Authorization: Bea
 
 | Route | Rôle | Description |
 | ----- | ---- | ----------- |
-| `/login` | public | Bouton **Se connecter avec Keycloak**, comptes de démonstration |
+| `/login` | public | Redirige vers le formulaire de connexion (nom d'utilisateur et mot de passe) servi par Keycloak |
 | `/credit-requests` | CONSEILLER | **Tableau de bord** : en attente, acceptées, refusées, délai moyen ; filtre sur la période de dépôt ; vue Kafka ; liste filtrable (statut, canal) ; décision avec motif ; journal d'audit ; rejeu d'événement |
-| `/accounts`, `/customers`, `/operations`, `/chat` | CONSEILLER | Comptes, clients (avec création de l'accès Keycloak), opérations, assistant IA |
+| `/accounts`, `/customers`, `/operations`, `/chat` | CONSEILLER | Comptes, clients (avec création de l'accès Keycloak), opérations, assistant IA ; boutons de suppression pour `ADMIN` |
 | `/me` | CLIENT | Espace client |
 | `/credits` | CLIENT | **Mes crédits** : dépôt en 3 étapes (saisie → confirmation → référence), liaison Telegram, suivi de ses demandes |
 | `/notifications` | CLIENT | Notifications de décision (badge « non lues » dans le menu) |
@@ -329,7 +346,7 @@ curl -s -o /dev/null -w "%{http_code}\n" $G/credits/stats -H "Authorization: Bea
 
 ## Lancer sans Docker
 
-Sans Docker, il faut quand même un Keycloak (`docker compose up -d keycloak postgres db-init`) et un Kafka (`docker compose up -d kafka`), joignables sur `localhost:8180` et `localhost:29092`. Les services utilisent alors H2 en mémoire.
+Sans Docker, il faut quand même un Keycloak (`docker compose up -d keycloak keycloak-config postgres db-init`) et un Kafka (`docker compose up -d kafka`), joignables sur `localhost:8180` et `localhost:29092`. Les services utilisent alors H2 en mémoire.
 
 ```powershell
 cd discovery-service;    .\mvnw.cmd spring-boot:run   # :8761
@@ -393,7 +410,8 @@ ebank-ms-app/
 ├── angular-front/          # Angular 22 (keycloak-js) + nginx
 ├── docker/
 │   ├── postgres/init.sql   # Une base par service
-│   └── keycloak/ebank-realm.json  # Royaume, rôles, clients, utilisateurs de démo
+│   ├── keycloak/ebank-realm.json  # Royaume, rôles, clients, utilisateurs de démo
+│   └── keycloak-theme/ebank/      # Page de connexion aux couleurs d'E-Bank
 ├── guide/                  # Documentation pas à pas
 ├── screenshots/
 ├── docker-compose.yml

@@ -1,3 +1,5 @@
+import { Account } from '../model/account.model';
+
 /** Le backend renvoie "SAVING-ACCOUNT" ou "CURRENT-ACCOUNT". */
 export type AccountKind = 'SAVING' | 'CURRENT' | 'OTHER';
 
@@ -45,6 +47,13 @@ export function errorMessage(error: any): string {
       return 'Service momentanément indisponible, réessayez dans quelques secondes.';
   }
   return error?.message || error?.statusText || 'Erreur inconnue';
+}
+
+/** Pourquoi ce compte ne peut pas être supprimé ('' si rien ne s'y oppose) ; le serveur revérifie. */
+export function deleteBlocked(account: Account): string {
+  if (!account.balance) return '';
+  const balance = account.balance.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `Il reste ${balance} MAD sur ce compte. Le client titulaire doit d'abord le vider (débit ou virement).`;
 }
 
 /** "•••• 1A2B" : fin d'un identifiant de compte, lisible. */

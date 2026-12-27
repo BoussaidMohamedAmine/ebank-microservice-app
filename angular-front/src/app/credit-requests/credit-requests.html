@@ -34,7 +34,7 @@
   <!-- Extension : tableau de bord alimenté par Kafka -->
   <section class="card kafka">
     <div class="kafka-head">
-      <span class="card-title"><i class="bi bi-broadcast"></i> Vue Kafka <span class="hint">reporting-service · construite à partir des événements</span></span>
+      <span class="card-title"><i class="bi bi-broadcast"></i> Suivi en temps réel <span class="hint">construit à partir des événements</span></span>
       @if (kafka()) {
         <span [class]="consistent() ? 'pill pill-green' : 'pill pill-orange'">{{ consistent() ? 'Concorde avec la base crédit' : 'En cours de synchronisation' }}</span>
       }
@@ -131,14 +131,14 @@
             </div>
           }
 
-          <span class="section-label">Journal d'audit (Kafka)</span>
+          <span class="section-label">Journal d'audit</span>
           <ul class="trail">
             @for (a of audit(); track a.id) {
               <li>
                 <span class="dot" [class.ok]="a.eventType === 'CREDIT_DECIDED'"></span>
                 <span>
                   <b>{{ a.eventType === 'CREDIT_REQUESTED' ? 'Dépôt (' + channelLabel(a.channel) + ')' : statusLabel(a.status) + ' par ' + a.decidedBy }}</b>
-                  <small>{{ a.occurredAt | date: 'dd/MM HH:mm:ss' }} · partition {{ a.kafkaPartition }}, offset {{ a.kafkaOffset }}</small>
+                  <small>{{ a.occurredAt | date: 'dd/MM HH:mm:ss' }}</small>
                 </span>
               </li>
             } @empty {

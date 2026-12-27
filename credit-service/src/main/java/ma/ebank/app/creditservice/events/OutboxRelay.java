@@ -61,7 +61,7 @@ public class OutboxRelay {
         try {
             send(event);
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Kafka indisponible : " + e.getMessage());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Messagerie indisponible : " + e.getMessage());
         }
         event.setReplayCount(event.getReplayCount() + 1);
         event.setLastReplayedAt(Instant.now());

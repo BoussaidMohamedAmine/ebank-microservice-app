@@ -13,6 +13,7 @@ import org.springframework.security.web.SecurityFilterChain;
 /**
  * customer-service est un "resource server" OAuth 2.0 : il vérifie les tokens émis par Keycloak.
  * - CONSEILLER : liste, création des clients et de leurs accès Keycloak
+ * - ADMIN : en plus, suppression d'un client
  * - CLIENT : lecture de SA fiche (vérifiée dans le controller)
  * - BOT (compte de service du chatbot) : outils MCP uniquement
  */
@@ -33,6 +34,8 @@ public class SecurityConfig {
                         .requestMatchers("/mcp/**").hasRole("BOT")
                         // Un client peut lire SA fiche (vérifié dans le controller)
                         .requestMatchers(HttpMethod.GET, "/customers/{id}").authenticated()
+                        // Suppression d'un client : administrateur
+                        .requestMatchers(HttpMethod.DELETE, "/customers/{id}").hasRole("ADMIN")
                         // Tout le reste (liste, création, accès) : conseiller
                         .anyRequest().hasRole("CONSEILLER"))
                 .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(KeycloakJwt.converter())))

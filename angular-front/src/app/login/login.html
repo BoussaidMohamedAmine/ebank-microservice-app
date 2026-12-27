@@ -15,37 +15,21 @@
 
   <main class="form-panel">
     <div class="form-card">
-      <div>
-        <h1>Connexion</h1>
-        <p class="sub">L'authentification est assurée par Keycloak (OpenID Connect).</p>
-      </div>
+      <h1>Connexion</h1>
 
       @if (auth.unavailable()) {
         <div class="alert alert-error" role="alert">
-          <i class="bi bi-exclamation-circle"></i> Le serveur d'authentification (Keycloak) est injoignable. Vérifiez qu'il est démarré puis rechargez la page.
+          <i class="bi bi-exclamation-circle"></i> Le service de connexion ne répond pas. Réessayez dans un instant.
         </div>
-      } @else if (expired) {
-        <div class="alert alert-info"><i class="bi bi-clock-history"></i> Votre session a expiré, reconnectez-vous.</div>
+        <button class="btn btn-primary submit" type="button" (click)="retry()"><i class="bi bi-arrow-clockwise"></i> Réessayer</button>
+      } @else if (auth.noRole()) {
+        <div class="alert alert-error" role="alert">
+          <i class="bi bi-exclamation-circle"></i> Ce compte n'a pas accès à E-Bank.
+        </div>
+        <button class="btn btn-primary submit" type="button" (click)="auth.logout()">Utiliser un autre compte</button>
+      } @else {
+        <p class="sub" role="status">Ouverture de la page de connexion…</p>
       }
-
-      <button class="btn btn-primary submit" type="button" (click)="signIn()" [disabled]="auth.unavailable()">
-        <i class="bi bi-shield-check"></i> Se connecter avec Keycloak <i class="bi bi-arrow-right"></i>
-      </button>
-
-      <div class="demo">
-        <span class="section-label">Comptes de démonstration</span>
-        <div class="demo-list">
-          @for (d of demoAccounts; track d.username) {
-            <div class="demo-btn">
-              <i class="bi" [class]="d.icon"></i>
-              <span>
-                <strong>{{ d.label }}</strong>
-                <small>{{ d.username }} / {{ d.password }}</small>
-              </span>
-            </div>
-          }
-        </div>
-      </div>
     </div>
   </main>
 </div>

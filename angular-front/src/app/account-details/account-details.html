@@ -27,7 +27,12 @@
           <h1 class="page-title">Compte {{ label(acc.type) }}</h1>
           <p class="page-subtitle">Ouvert le {{ acc.createdAt | date: "dd MMMM yyyy 'à' HH:mm" }}</p>
         </div>
-        <span [class]="pill(acc.type)">{{ label(acc.type) }}</span>
+        <div class="head-actions">
+          <span [class]="pill(acc.type)">{{ label(acc.type) }}</span>
+          @if (auth.isAdmin()) {
+            <button type="button" class="btn btn-ghost btn-sm danger" (click)="askDelete(acc)"><i class="bi bi-trash3"></i> Supprimer le compte</button>
+          }
+        </div>
       </header>
 
       <div class="layout">
@@ -213,3 +218,10 @@
     }
   }
 </div>
+
+@if (toDelete(); as acc) {
+  <app-confirm-delete heading="Supprimer ce compte ?" [blocked]="deleteBlocked(acc)" [busy]="deleting()" [error]="deleteError()"
+    (confirmed)="deleteAccount(acc)" (cancelled)="toDelete.set(null)">
+    <span>Compte {{ label(acc.type) }} <span class="mono">{{ mask(acc.id) }}</span> de <strong>{{ acc.customer?.name ?? 'Client #' + acc.customerId }}</strong>. Ses opérations restent dans l'historique.</span>
+  </app-confirm-delete>
+}

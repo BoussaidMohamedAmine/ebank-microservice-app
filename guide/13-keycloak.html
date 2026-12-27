@@ -27,6 +27,7 @@
     <tbody>
       <tr><td><code>CLIENT</code></td><td>Déposer une demande, consulter <strong>ses</strong> demandes, comptes, opérations et notifications</td></tr>
       <tr><td><code>CONSEILLER</code></td><td>Consulter et traiter les demandes, tableau de bord, clients, comptes</td></tr>
+      <tr><td><code>ADMIN</code></td><td>En plus du rôle <code>CONSEILLER</code> : supprimer des comptes et des clients</td></tr>
       <tr><td><code>BOT</code></td><td>Appeler le serveur MCP de credit-service (compte de service du bot)</td></tr>
     </tbody>
   </table>
@@ -34,7 +35,7 @@
   <ol class="steps">
     <li>
       <h3>Le royaume importé au démarrage</h3>
-      <p>Tout est décrit dans <code>docker/keycloak/ebank-realm.json</code> : rôles, clients, utilisateurs de démonstration et attribut <code>customerId</code>. Keycloak le charge avec <code>--import-realm</code>. Un realm qui existe déjà n'est pas réimporté.</p>
+      <p>Tout est décrit dans <code>docker/keycloak/ebank-realm.json</code> : rôles, clients, comptes <code>admin</code> et <code>conseiller</code>, et attribut <code>customerId</code>. Keycloak le charge avec <code>--import-realm</code>. Un realm qui existe déjà n'est pas réimporté : le service <code>keycloak-config</code> de <code>docker-compose.yml</code> lui applique le thème de connexion <code>docker/keycloak-theme/ebank</code> et la langue française.</p>
       <script type="text/x-code" data-lang="yaml" data-file="docker-compose.yml (extrait)">
 keycloak:
   image: quay.io/keycloak/keycloak:26.8.4

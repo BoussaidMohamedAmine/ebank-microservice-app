@@ -10,6 +10,10 @@
     </button>
   </header>
 
+  @if (notice()) {
+    <div class="alert alert-success notice" role="status"><i class="bi bi-check-circle"></i> <span>{{ notice() }}</span></div>
+  }
+
   <!-- Indicateurs -->
   <section class="kpis">
     <div class="kpi card kpi-hero">
@@ -143,7 +147,12 @@
                   <td><span [class]="pill(acc.type)">{{ label(acc.type) }}</span></td>
                   <td class="num money">{{ acc.balance | number: '1.2-2' }}<span class="cur">MAD</span></td>
                   <td class="muted">{{ acc.createdAt | date: 'dd MMM yyyy, HH:mm' }}</td>
-                  <td class="num">
+                  <td class="num actions">
+                    @if (auth.isAdmin()) {
+                      <button type="button" class="btn btn-ghost btn-icon danger" (click)="$event.stopPropagation(); askDelete(acc)" aria-label="Supprimer le compte" title="Supprimer le compte">
+                        <i class="bi bi-trash3"></i>
+                      </button>
+                    }
                     <a class="btn btn-ghost btn-icon" [routerLink]="['/accounts', acc.id]" (click)="$event.stopPropagation()" aria-label="Détails">
                       <i class="bi bi-chevron-right"></i>
                     </a>
@@ -178,3 +187,10 @@
     </section>
   }
 </div>
+
+@if (toDelete(); as acc) {
+  <app-confirm-delete heading="Supprimer ce compte ?" [blocked]="deleteBlocked(acc)" [busy]="deleting()" [error]="deleteError()"
+    (confirmed)="deleteAccount(acc)" (cancelled)="toDelete.set(null)">
+    <span>Compte {{ label(acc.type) }} <span class="mono">{{ mask(acc.id) }}</span> de <strong>{{ customerOf(acc)?.name ?? 'Client #' + acc.customerId }}</strong>. Ses opérations restent dans l'historique.</span>
+  </app-confirm-delete>
+}

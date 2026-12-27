@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Size;
 import ma.ebank.app.customerservice.entities.Customer;
 import ma.ebank.app.customerservice.keycloak.KeycloakAdminClient;
 import ma.ebank.app.customerservice.security.CurrentUser;
+import ma.ebank.app.customerservice.service.CustomerDeletionService;
 import ma.ebank.app.customerservice.service.CustomerService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -18,10 +19,13 @@ import java.util.Map;
 public class CustomerRestController {
     private final CustomerService customerService;
     private final KeycloakAdminClient keycloak;
+    private final CustomerDeletionService deletion;
 
-    CustomerRestController(CustomerService customerService, KeycloakAdminClient keycloak) {
+    CustomerRestController(CustomerService customerService, KeycloakAdminClient keycloak,
+                           CustomerDeletionService deletion) {
         this.customerService = customerService;
         this.keycloak = keycloak;
+        this.deletion = deletion;
     }
 
     /** Identifiants de connexion à créer pour un client. */
@@ -71,5 +75,15 @@ public class CustomerRestController {
         String userId = keycloak.createClientUser(username, request.password(), customer.getEmail(),
                 firstName, lastName, customer.getId());
         return Map.of("username", username, "keycloakId", userId);
+    }
+
+    /**
+     * ADMIN uniquement (voir SecurityConfig) : supprime la fiche et l'accès Keycloak du client.
+     * 409 s'il a encore un compte bancaire ou une demande de crédit en attente.
+     */
+    @DeleteMapping("/customers/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteCustomer(@PathVariable Long id) {
+        deletion.delete(id);
     }
 }

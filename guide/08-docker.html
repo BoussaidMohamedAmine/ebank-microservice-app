@@ -226,7 +226,7 @@
   <ol class="flow">
     <li><span><code>postgres</code> et <code>discovery-service</code> démarrent ; leurs healthchecks (<code>pg_isready</code>, <code>/actuator/health</code>) indiquent quand ils sont prêts.</span></li>
     <li><span>Dès qu'ils sont <code>healthy</code>, <code>auth-service</code>, <code>customer-service</code> et <code>gateway-service</code> démarrent.</span></li>
-    <li><span><code>ebank-service</code> attend <code>customer-service</code> (ses données de démo l'appellent via Feign).</span></li>
+    <li><span><code>ebank-service</code> attend <code>customer-service</code> (appelé via Feign).</span></li>
     <li><span><code>ebank-bot</code> attend les deux serveurs MCP.</span></li>
     <li><span><code>angular-front</code> attend la gateway.</span></li>
   </ol>
@@ -278,7 +278,7 @@
   <table>
     <thead><tr><th>Service</th><th>URL sur la machine hôte</th></tr></thead>
     <tbody>
-      <tr><td>Front</td><td><code>http://localhost:8080</code> — <code>admin</code> / <code>admin123</code> ou <code>amine</code> / <code>1234</code></td></tr>
+      <tr><td>Front</td><td><code>http://localhost:8080</code> — <code>admin</code> / <code>admin123</code> ou <code>conseiller</code> / <code>conseiller123</code></td></tr>
       <tr><td>Gateway</td><td><code>http://localhost:9999</code></td></tr>
       <tr><td>Eureka</td><td><code>http://localhost:8761</code></td></tr>
       <tr><td>PostgreSQL</td><td><code>localhost:5432</code> (<code>ebank</code> / <code>ebank</code>)</td></tr>

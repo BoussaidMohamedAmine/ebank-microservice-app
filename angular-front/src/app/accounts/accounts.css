@@ -158,3 +158,15 @@
 .recent {
   margin-top: 20px;
 }
+
+.notice {
+  margin-bottom: 18px;
+}
+
+.actions {
+  white-space: nowrap;
+}
+
+.actions .btn + .btn {
+  margin-left: 6px;
+}

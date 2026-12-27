@@ -10,7 +10,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 /**
  * customer-service est sécurisé : chaque appel Feign doit porter un token Keycloak.
  * - Appel déclenché par un utilisateur : on relaie SON token (ses droits s'appliquent).
- * - Appel interne (données de démo) ou outil MCP de l'agent IA (token du bot, rôle BOT, sans droit
+ * - Appel interne ou outil MCP de l'agent IA (token du bot, rôle BOT, sans droit
  *   sur les fiches clients) : on utilise le token de service de ebank-service
  *   (client_credentials, rôle CONSEILLER).
  */

@@ -18,11 +18,14 @@ public class EbankChatbotController {
         this.ebankAiAgent = ebankAiAgent;
     }
 
-    /** Réservé aux administrateurs ; chaque utilisateur a sa propre mémoire de conversation. */
+    /** Réservé aux conseillers (voir SecurityConfig) ; chaque conversation ouverte dans Angular a sa propre mémoire. */
     @GetMapping(value = "/chat", produces = MediaType.TEXT_PLAIN_VALUE)
     public String chat(@RequestParam(name = "query", defaultValue = "Bonjour") Prompt query,
+                       @RequestParam(name = "conversation", defaultValue = "") String conversation,
                        @AuthenticationPrincipal Jwt jwt) {
-        String conversationId = jwt != null ? "web-" + jwt.getSubject() : "RestApi";
-        return ebankAiAgent.chat(query, conversationId);
+        // L'identifiant de l'utilisateur vient du token : personne ne peut lire la conversation d'un autre
+        String conversationId = "web-" + jwt.getSubject()
+                + (conversation.matches("[A-Za-z0-9-]{1,64}") ? "-" + conversation : "");
+        return ebankAiAgent.chatAsConseiller(query, conversationId, jwt.getTokenValue());
     }
 }

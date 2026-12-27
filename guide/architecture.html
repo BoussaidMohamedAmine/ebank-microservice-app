@@ -216,7 +216,7 @@
   <h3>Se connecter</h3>
   <ol class="flow">
     <li><span>Angular démarre et appelle <code>keycloak.init({ onLoad: 'check-sso', pkceMethod: 'S256' })</code>.</span></li>
-    <li><span>Clic sur « Se connecter avec Keycloak » : redirection vers la page de connexion Keycloak (<code>localhost:8180</code>).</span></li>
+    <li><span>Ouverture de l'application sans session : redirection vers la page de connexion Keycloak (<code>localhost:8180</code>).</span></li>
     <li><span>Keycloak vérifie le mot de passe et renvoie un code, qu'Angular échange contre les jetons (PKCE).</span></li>
     <li><span>Le front lit les rôles et le <code>customerId</code> du jeton, affiche le menu du rôle et redirige vers <code>/credit-requests</code> (conseiller) ou <code>/me</code> (client).</span></li>
     <li><span>L'intercepteur rafraîchit le jeton si besoin et ajoute <code>Authorization: Bearer …</code> à chaque appel.</span></li>

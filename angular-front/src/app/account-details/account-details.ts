@@ -1,7 +1,7 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, Observable, of } from 'rxjs';
 import { Account, DataState, Operation, RequestStatus } from '../model/account.model';
@@ -9,21 +9,23 @@ import { AccountService } from '../services/account.service';
 import { OperationService } from '../services/operation.service';
 import { AuthService } from '../services/auth.service';
 import { Avatar } from '../shared/avatar';
+import { ConfirmDelete } from '../shared/confirm-delete';
 import { OperationList } from '../shared/operation-list';
-import { accountKind, accountLabel, accountPill, errorMessage, maskId } from '../shared/account-type';
+import { accountKind, accountLabel, accountPill, deleteBlocked, errorMessage, maskId } from '../shared/account-type';
 
 type Mode = 'CREDIT' | 'DEBIT' | 'TRANSFER';
 
 const money = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 @Component({
-  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, Avatar, OperationList],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, Avatar, ConfirmDelete, OperationList],
   selector: 'app-account-details',
   templateUrl: './account-details.html',
   styleUrl: './account-details.css',
 })
 export class AccountDetails {
   private route = inject(ActivatedRoute);
+  private router = inject(Router);
   private accountService = inject(AccountService);
   private operationService = inject(OperationService);
   protected readonly auth = inject(AuthService);
@@ -33,6 +35,7 @@ export class AccountDetails {
   protected readonly pill = accountPill;
   protected readonly kind = accountKind;
   protected readonly mask = maskId;
+  protected readonly deleteBlocked = deleteBlocked;
 
   private accountId = '';
   state = signal<DataState<Account>>({ status: RequestStatus.LOADING });
@@ -168,6 +171,32 @@ export class AccountDetails {
     navigator.clipboard?.writeText(id).then(() => {
       this.copied.set(true);
       setTimeout(() => this.copied.set(false), 1500);
+    });
+  }
+
+  // ---------- Suppression (administrateur) ----------
+  toDelete = signal<Account | null>(null);
+  deleting = signal(false);
+  deleteError = signal('');
+  
+  askDelete(account: Account) {
+    this.deleteError.set('');
+    this.toDelete.set(account);
+  }
+
+  deleteAccount(account: Account) {
+    this.deleting.set(true);
+    this.deleteError.set('');
+    this.accountService.deleteAccount(account.id!).subscribe({
+      next: () => {
+        this.deleting.set(false);
+        this.toDelete.set(null);
+        this.router.navigate(['/customers'], { queryParams: { id: account.customerId } });
+      },
+      error: (err) => {
+        this.deleting.set(false);
+        this.deleteError.set(errorMessage(err));
+      },
     });
   }
 

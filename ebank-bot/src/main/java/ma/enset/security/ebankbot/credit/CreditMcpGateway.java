@@ -17,12 +17,13 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Appel des outils MCP de credit-service, depuis le CODE du bot (jamais choisi librement par l'IA).
+ * Appel des outils MCP des conversations Telegram, depuis le CODE du bot (jamais choisi librement par l'IA).
  *
  * - Authentification : token Keycloak du compte de service "ebank-bot" (rôle BOT), ajouté à chaque requête MCP.
  * - Identité du client : seul le chatId de la conversation est transmis ; credit-service retrouve le client
@@ -105,7 +106,7 @@ public class CreditMcpGateway {
         try (Tracer.SpanInScope ignored = tracer.withSpan(span)) {
             McpSchema.CallToolResult result;
             boolean toolCalled = false;
-            try (McpSyncClient client = newClient()) {
+            try (McpSyncClient client = newClient(tokens::token)) {
                 client.initialize();
                 toolCalled = true;
                 result = client.callTool(new McpSchema.CallToolRequest(tool, args));
@@ -129,12 +130,13 @@ public class CreditMcpGateway {
         }
     }
 
-    private McpSyncClient newClient() {
+    /** Session MCP avec credit-service ; le token décide des outils autorisés (compte de service ou conseiller). */
+    McpSyncClient newClient(Supplier<String> token) {
         HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder(baseUrl)
                 .endpoint("/mcp")
                 .connectTimeout(Duration.ofSeconds(3))
                 .httpRequestCustomizer((builder, method, uri, body, context) -> {
-                    builder.header("Authorization", "Bearer " + tokens.token());
+                    builder.header("Authorization", "Bearer " + token.get());
                     // Propagation du contexte de trace (en-tête W3C traceparent)
                     if (tracer.currentSpan() != null) {
                         propagator.inject(tracer.currentSpan().context(), builder, (b, k, v) -> b.header(k, v));

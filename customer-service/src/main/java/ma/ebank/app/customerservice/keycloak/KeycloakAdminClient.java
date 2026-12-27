@@ -2,12 +2,14 @@ package ma.ebank.app.customerservice.keycloak;
 
 import ma.ebank.app.customerservice.security.ServiceTokenProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
@@ -15,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Crée les identifiants de connexion d'un client dans Keycloak (API d'administration REST).
+ * Crée et supprime les identifiants de connexion d'un client dans Keycloak (API d'administration REST).
  * customer-service s'authentifie avec son compte de service, qui a les rôles
  * realm-management : manage-users, view-users, query-users, view-realm.
  */
@@ -77,6 +79,35 @@ public class KeycloakAdminClient {
                 .retrieve()
                 .toBodilessEntity();
         return userId;
+    }
+
+    /** Supprime les identifiants de connexion rattachés à ce client (aucun, si l'accès n'a jamais été créé). */
+    public void deleteClientUsers(Long customerId) {
+        String expected = String.valueOf(customerId);
+        try {
+            List<UserRef> users = rest.get()
+                    .uri(adminBase + "/users?briefRepresentation=false&q={q}", "customerId:" + expected)
+                    .headers(h -> h.setBearerAuth(tokens.token()))
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {
+                    });
+            if (users == null) return;
+            for (UserRef user : users) {
+                // Revérifie l'attribut : on ne supprime jamais un utilisateur sur la seule foi de la recherche
+                if (user.attributes() == null || !List.of(expected).equals(user.attributes().get("customerId"))) continue;
+                rest.delete()
+                        .uri(adminBase + "/users/{id}", user.id())
+                        .headers(h -> h.setBearerAuth(tokens.token()))
+                        .retrieve()
+                        .toBodilessEntity();
+            }
+        } catch (RestClientException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "L'accès Keycloak du client n'a pas pu être supprimé : la fiche est conservée. Réessayez.", e);
+        }
+    }
+
+    private record UserRef(String id, Map<String, List<String>> attributes) {
     }
 
     private ResponseStatusException translate(HttpClientErrorException e, String username) {

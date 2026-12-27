@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -57,5 +58,16 @@ public class BankAccountServiceImpl implements BankAccountService {
         if (bankAccount.getBalance() == null) bankAccount.setBalance(0.0);
         bankAccount.setCustomer(null);
         return this.bankAccountRepository.save(bankAccount);
+    }
+
+    // Volontairement sans @McpTool : l'assistant IA ne doit pas pouvoir supprimer un compte
+    @Override
+    public void deleteBankAccount(String bankAccountId) {
+        BankAccount account = bankAccountRepository.findById(bankAccountId)
+                .orElseThrow(() -> BusinessException.notFound("Compte introuvable : " + bankAccountId));
+        if (bankAccountRepository.deleteIfEmpty(bankAccountId) == 0) {
+            throw BusinessException.conflict(String.format(Locale.FRANCE,
+                    "Suppression refusée : le solde du compte est de %.2f MAD. Il doit être à zéro.", account.getBalance()));
+        }
     }
 }

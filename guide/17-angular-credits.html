@@ -16,7 +16,7 @@
   <p class="lead">Trois nouvelles pages : <strong>Mes crédits</strong> et <strong>Notifications</strong> pour le client, <strong>Demandes de crédit</strong> (le tableau de bord) pour le conseiller. La page de connexion devient un simple bouton qui renvoie vers Keycloak.</p>
 
   <pre class="tree"><b>angular-front/src/app/</b>
-├── <b>login/</b>             <em># bouton « Se connecter avec Keycloak » + comptes de démo</em>
+├── <b>login/</b>             <em># redirection vers le formulaire de connexion de Keycloak</em>
 ├── <b>my-credits/</b>        <em># client : dépôt en 3 étapes, liaison Telegram, ses demandes</em>
 ├── <b>notifications/</b>     <em># client : décisions reçues via Kafka</em>
 ├── <b>credit-requests/</b>   <em># conseiller : indicateurs, période, vue Kafka, décision, audit</em>
@@ -57,7 +57,7 @@
       <ul>
         <li><strong>Indicateurs</strong> : en attente, acceptées, refusées, délai moyen de décision (<code>GET /credits/stats</code>), avec la répartition web / Telegram.</li>
         <li><strong>Période de dépôt</strong> : Tout, 7 jours, 30 jours ou dates libres. Le filtre s'applique aux indicateurs <em>et</em> à la liste.</li>
-        <li><strong>Vue Kafka</strong> : les mêmes chiffres recalculés par reporting-service à partir des événements, avec un badge « Concorde avec la base crédit ».</li>
+        <li><strong>Suivi en temps réel</strong> (vue Kafka) : les mêmes chiffres recalculés par reporting-service à partir des événements, avec un badge « Concorde avec la base crédit ».</li>
         <li><strong>Liste</strong> filtrable par statut et par canal. Un clic ouvre le panneau de détail : décision avec motif obligatoire, journal d'audit, événements publiés et bouton <em>Rejouer</em>.</li>
       </ul>
       <script type="text/x-code" data-lang="typescript" data-file="angular-front/src/app/credit-requests/credit-requests.ts">

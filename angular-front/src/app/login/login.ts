@@ -1,30 +1,28 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { AuthService } from '../services/auth.service';
 
 /**
- * Page d'accueil non connectée : la saisie de l'identifiant et du mot de passe se fait
- * sur la page de Keycloak (OpenID Connect) — Angular ne voit jamais le mot de passe.
+ * Route /login : envoie directement vers le formulaire de connexion de Keycloak (thème « ebank »,
+ * voir docker/keycloak-theme) — Angular ne voit jamais le mot de passe.
+ * Cette page ne reste affichée que si la connexion est impossible.
  */
 @Component({
   selector: 'app-login',
   templateUrl: './login.html',
   styleUrl: './login.css',
 })
-export class Login {
+export class Login implements OnInit {
   protected readonly auth = inject(AuthService);
   private route = inject(ActivatedRoute);
 
-  expired = this.route.snapshot.queryParamMap.has('expired');
-
-  readonly demoAccounts = [
-    { label: 'Conseiller', icon: 'bi-shield-lock', username: 'conseiller', password: 'conseiller123' },
-    { label: 'Client · Amine', icon: 'bi-person', username: 'amine', password: '1234' },
-    { label: 'Client · Mohammed', icon: 'bi-person', username: 'mohammed', password: '1234' },
-  ];
-
-  signIn() {
+  ngOnInit() {
+    if (this.auth.unavailable() || this.auth.noRole()) return;
     const redirect = this.route.snapshot.queryParamMap.get('redirect');
-    this.auth.login(redirect && redirect !== '/login' ? redirect : '/');
+    this.auth.replaceWithLogin(redirect && redirect !== '/login' ? redirect : '/').catch(() => this.auth.unavailable.set(true));
+  }
+
+  retry() {
+    location.reload();
   }
 }

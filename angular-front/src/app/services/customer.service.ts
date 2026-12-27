@@ -24,4 +24,9 @@ export class CustomerService {
   createAccess(customerId: number, username: string, password: string): Observable<{ username: string; keycloakId: string }> {
     return this.http.post<{ username: string; keycloakId: string }>(`${CUSTOMER_SERVICE_URL}/customers/${customerId}/access`, { username, password });
   }
+
+  /** ADMIN : fiche + accès Keycloak — erreur 409 s'il reste un compte ou une demande de crédit en attente */
+  deleteCustomer(id: number): Observable<void> {
+    return this.http.delete<void>(`${CUSTOMER_SERVICE_URL}/customers/${id}`);
+  }
 }

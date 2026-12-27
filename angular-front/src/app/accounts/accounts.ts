@@ -6,14 +6,16 @@ import { Account, Customer, Operation, RequestStatus } from '../model/account.mo
 import { AccountService } from '../services/account.service';
 import { CustomerService } from '../services/customer.service';
 import { OperationService } from '../services/operation.service';
+import { AuthService } from '../services/auth.service';
 import { Avatar } from '../shared/avatar';
+import { ConfirmDelete } from '../shared/confirm-delete';
 import { AccountInfo, OperationList } from '../shared/operation-list';
-import { AccountKind, accountKind, accountLabel, accountPill, errorMessage, maskId } from '../shared/account-type';
+import { AccountKind, accountKind, accountLabel, accountPill, deleteBlocked, errorMessage, maskId } from '../shared/account-type';
 
 type Filter = 'ALL' | AccountKind;
 
 @Component({
-  imports: [DatePipe, DecimalPipe, RouterLink, Avatar, OperationList],
+  imports: [DatePipe, DecimalPipe, RouterLink, Avatar, ConfirmDelete, OperationList],
   selector: 'app-accounts',
   styleUrl: './accounts.css',
   templateUrl: './accounts.html',
@@ -24,9 +26,13 @@ export class Accounts implements OnInit {
   private router = inject(Router);
   private operationService = inject(OperationService);
 
+  protected readonly auth = inject(AuthService);
+
   protected readonly RequestStatus = RequestStatus;
   protected readonly label = accountLabel;
   protected readonly pill = accountPill;
+  protected readonly mask = maskId;
+  protected readonly deleteBlocked = deleteBlocked;
 
   status = signal<RequestStatus>(RequestStatus.LOADING);
   errorMessage = signal('');
@@ -99,5 +105,33 @@ export class Accounts implements OnInit {
 
   open(account: Account) {
     this.router.navigate(['/accounts', account.id]);
+  }
+
+  // ---------- Suppression (administrateur) ----------
+  toDelete = signal<Account | null>(null);
+  deleting = signal(false);
+  deleteError = signal('');
+  notice = signal('');
+
+  askDelete(account: Account) {
+    this.deleteError.set('');
+    this.toDelete.set(account);
+  }
+
+  deleteAccount(account: Account) {
+    this.deleting.set(true);
+    this.deleteError.set('');
+    this.accountService.deleteAccount(account.id!).subscribe({
+      next: () => {
+        this.deleting.set(false);
+        this.toDelete.set(null);
+        this.notice.set(`Compte ${maskId(account.id)} supprimé.`);
+        this.load();
+      },
+      error: (err) => {
+        this.deleting.set(false);
+        this.deleteError.set(errorMessage(err));
+      },
+    });
   }
 }

@@ -1,7 +1,7 @@
 # E-Bank — lancement complet : docker compose up -d --build
 # Front : http://localhost:8080 · Keycloak : http://localhost:8180 · Gateway : http://localhost:9999
 # Eureka : http://localhost:8761 · Zipkin : http://localhost:9411
-# Comptes de démo : conseiller / conseiller123 · amine / 1234 (client) — voir README
+# Comptes fournis : admin / admin123 · conseiller / conseiller123 — les clients sont créés dans l'application (voir README)
 
 name: ebank
 
@@ -93,8 +93,10 @@ services:
       KC_HEALTH_ENABLED: "true"
     ports: ["8180:8080"]
     volumes:
-      # Le royaume "ebank" (rôles, clients, comptes de démo) est importé s'il n'existe pas encore
+      # Le royaume "ebank" (rôles, clients OAuth, comptes admin et conseiller) est importé s'il n'existe pas encore
       - ./docker/keycloak:/opt/keycloak/data/import:ro
+      # Page de connexion aux couleurs d'E-Bank
+      - ./docker/keycloak-theme/ebank:/opt/keycloak/themes/ebank:ro
     mem_limit: 1g
     depends_on:
       db-init: { condition: service_completed_successfully }
@@ -109,6 +111,32 @@ services:
       timeout: 5s
       retries: 60
       start_period: 120s
+
+  # Applique le thème de connexion, le français et le rôle ADMIN (donné à l'utilisateur "admin")
+  # à un royaume "ebank" déjà importé (l'import ne s'exécute qu'une fois). Ne touche ni aux comptes ni aux mots de passe.
+  keycloak-config:
+    image: quay.io/keycloak/keycloak:26.8.4
+    networks: [ebank]
+    restart: "no"
+    environment:
+      KC_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KC_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cd /opt/keycloak/bin
+        ./kcadm.sh config credentials --server http://keycloak:8080 --realm master \
+          --user "$$KC_ADMIN" --password "$$KC_ADMIN_PASSWORD" --config /tmp/kcadm.config \
+        && ./kcadm.sh update realms/ebank --config /tmp/kcadm.config \
+          -s loginTheme=ebank -s internationalizationEnabled=true \
+          -s 'supportedLocales=["fr"]' -s defaultLocale=fr \
+        && { ./kcadm.sh get roles/ADMIN -r ebank --config /tmp/kcadm.config >/dev/null 2>&1 \
+          || ./kcadm.sh create roles -r ebank --config /tmp/kcadm.config -s name=ADMIN \
+            -s 'description=Administrateur : suppression des comptes et des clients' ; } \
+        && ./kcadm.sh add-roles -r ebank --config /tmp/kcadm.config --uusername admin --rolename ADMIN
+    depends_on:
+      keycloak: { condition: service_healthy }
 
   # ================================================================ Messagerie
   kafka:

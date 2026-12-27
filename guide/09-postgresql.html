@@ -83,6 +83,7 @@
     </li>
     <li>
       <h3>Protéger les données de démonstration</h3>
+      <div class="callout"><i class="bi bi-info-circle"></i><div><strong>Évolution ultérieure</strong><p>Ces données de démonstration ont été retirées de la version finale : l'application démarre sans client ni compte bancaire.</p></div></div>
       <p>Avec H2, les <code>CommandLineRunner</code> recréaient les données à chaque démarrage, sur une base vide. Avec PostgreSQL, la base n'est plus vide au deuxième démarrage : sans protection, on aurait 6, puis 9, puis 12 clients…</p>
       <script type="text/x-code" data-lang="java" data-file="CustomerServiceApplication.java">
         @Bean
@@ -198,7 +199,7 @@
   </div>
   <div class="callout danger">
     <i class="bi bi-trash"></i>
-    <div><strong>Repartir de zéro</strong><p><code>docker compose down -v</code> supprime aussi les volumes, donc <strong>toutes les données</strong>. Au prochain démarrage, <code>init.sql</code> recrée les bases et les services les données de démo.</p></div>
+    <div><strong>Repartir de zéro</strong><p><code>docker compose down -v</code> supprime aussi les volumes, donc <strong>toutes les données</strong>. Au prochain démarrage, <code>init.sql</code> recrée les bases, vides.</p></div>
   </div>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>

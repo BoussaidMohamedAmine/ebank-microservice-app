@@ -10,6 +10,7 @@ import ma.ebank.app.creditservice.events.OutboxRelay;
 import ma.ebank.app.creditservice.repository.OutboxEventRepository;
 import ma.ebank.app.creditservice.security.CurrentUser;
 import ma.ebank.app.creditservice.service.CreditService;
+import ma.ebank.app.creditservice.service.TelegramLinkService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -24,11 +25,14 @@ public class CreditController {
     private final CreditService credits;
     private final OutboxEventRepository outbox;
     private final OutboxRelay relay;
+    private final TelegramLinkService telegram;
 
-    public CreditController(CreditService credits, OutboxEventRepository outbox, OutboxRelay relay) {
+    public CreditController(CreditService credits, OutboxEventRepository outbox, OutboxRelay relay,
+                            TelegramLinkService telegram) {
         this.credits = credits;
         this.outbox = outbox;
         this.relay = relay;
+        this.telegram = telegram;
     }
 
     // ------------------------------------------------------------------ Client
@@ -76,6 +80,20 @@ public class CreditController {
     @PostMapping("/credits/{reference}/decision")
     public CreditRequestDto decide(@PathVariable String reference, @Valid @RequestBody DecisionRequest request) {
         return credits.decide(reference, request.decision(), request.reason(), CurrentUser.username());
+    }
+
+    // ------------------------------------------------------------------ Administrateur
+
+    /**
+     * Première étape de la suppression d'un client (appelée par customer-service) :
+     * 409 s'il a une demande en attente, sinon coupe sa liaison Telegram.
+     * Les demandes déjà traitées restent dans l'historique.
+     */
+    @DeleteMapping("/credits/customers/{customerId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void forgetCustomer(@PathVariable Long customerId) {
+        credits.checkNoPending(customerId);
+        telegram.forget(customerId);
     }
 
     /** Événements Kafka émis pour une demande (démonstration : identifiants, publication, rejeux). */

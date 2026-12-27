@@ -111,6 +111,7 @@ public CreditRequestDto decide(String reference, CreditStatus decision, String r
   </table>
 
   <script type="text/x-code" data-lang="bash" data-file="Tester">
+# "amine" est un client créé au préalable dans l'application (Clients → Nouveau client)
 KC=http://localhost:8180/realms/ebank/protocol/openid-connect/token
 AMINE=$(curl -s $KC -d grant_type=password -d client_id=ebank-front -d username=amine -d password=1234 | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
 curl -s -X POST http://localhost:8080/api/CREDIT-SERVICE/credits -H "Authorization: Bearer $AMINE" \

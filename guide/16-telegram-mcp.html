@@ -37,7 +37,7 @@ public CreditRequestDto submitCreditRequest(
     return credits.submit(applicant(chatId), amount, durationMonths, Channel.TELEGRAM);
 }
       </script>
-      <p>L'endpoint <code>/mcp</code> exige le rôle <code>BOT</code> : un jeton client y reçoit 403, et un appel sans jeton reçoit 401.</p>
+      <p>L'endpoint <code>/mcp</code> et ces outils exigent le rôle <code>BOT</code> (les outils de l'assistant web, eux, exigent <code>CONSEILLER</code>) : un jeton client y reçoit 403, et un appel sans jeton reçoit 401.</p>
     </li>
     <li>
       <h3>Le client MCP du bot</h3>

@@ -112,6 +112,7 @@
   <p><strong>Solution</strong> : <code>ollama serve</code>, ou utiliser l'Ollama conteneurisé (<a href="08-docker.html#ollama-dans-docker">profil ollama</a>).</p>
 
   <h2>Les données de démo sont dupliquées</h2>
+  <p>Ne concerne que les anciennes versions : l'application ne crée plus de données de démo.</p>
   <p><strong>Cause</strong> : avec PostgreSQL, la base n'est plus vide au redémarrage ; un <code>CommandLineRunner</code> sans garde recrée les données à chaque fois.</p>
   <p><strong>Solution</strong> : ne créer les données que si la table est vide (<code>if (!service.getAll().isEmpty()) return;</code>). Pour tout réinitialiser : <code>docker compose down -v</code> (supprime les volumes et donc les données).</p>
 

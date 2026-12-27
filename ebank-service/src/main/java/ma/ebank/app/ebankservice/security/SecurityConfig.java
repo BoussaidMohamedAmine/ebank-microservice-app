@@ -13,6 +13,7 @@ import org.springframework.security.web.SecurityFilterChain;
 /**
  * Règles d'accès d'ebank-service (tokens Keycloak) :
  * - CONSEILLER : CONSULTATION (tous les comptes, toutes les opérations) + ouverture de compte ; aucune opération
+ * - ADMIN : en plus, suppression d'un compte au solde nul
  * - CLIENT : ses comptes, ses opérations, et crédit/débit/virement depuis SES comptes uniquement
  *   (propriété vérifiée dans les controllers)
  * - BOT (compte de service du chatbot) : outils MCP uniquement
@@ -36,6 +37,8 @@ public class SecurityConfig {
                         // Opérations : réservées aux clients (sur leurs propres comptes, vérifié dans le controller)
                         .requestMatchers(HttpMethod.POST, "/accounts/{id}/credit", "/accounts/{id}/debit",
                                 "/accounts/transfer").hasRole("CLIENT")
+                        // Suppression d'un compte : administrateur
+                        .requestMatchers(HttpMethod.DELETE, "/accounts/{id}").hasRole("ADMIN")
                         // Tout le reste (consultation globale, création de compte) : conseiller
                         .anyRequest().hasRole("CONSEILLER"))
                 .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(KeycloakJwt.converter())))

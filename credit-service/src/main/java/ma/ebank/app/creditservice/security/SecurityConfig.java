@@ -14,7 +14,8 @@ import org.springframework.security.web.SecurityFilterChain;
  * Droits appliqués côté serveur (tokens Keycloak) :
  * - CLIENT     : déposer une demande, consulter SES demandes, lier son Telegram
  * - CONSEILLER : consulter et traiter toutes les demandes, tableau de bord, événements
- * - BOT        : outils MCP (compte de service du chatbot, client_credentials)
+ * - ADMIN      : en plus, vérification et nettoyage avant la suppression d'un client
+ * - BOT        : outils MCP des conversations Telegram (compte de service du chatbot, client_credentials)
  * L'ordre compte : la première règle qui correspond s'applique.
  */
 @Configuration
@@ -28,12 +29,15 @@ public class SecurityConfig {
                 .headers(h -> h.frameOptions(f -> f.sameOrigin()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/**", "/h2-console/**").permitAll()
-                        // Outils MCP : uniquement le compte de service du chatbot
-                        .requestMatchers("/mcp/**").hasRole("BOT")
+                        // Outils MCP : le compte de service du chatbot (Telegram) ou un conseiller connecté (assistant web).
+                        // Chaque outil vérifie ensuite son propre rôle : aucun des deux n'a accès aux outils de l'autre.
+                        .requestMatchers("/mcp/**").hasAnyRole("BOT", "CONSEILLER")
                         // Client
                         .requestMatchers(HttpMethod.POST, "/credits").hasRole("CLIENT")
                         .requestMatchers(HttpMethod.GET, "/credits/me").hasRole("CLIENT")
                         .requestMatchers("/telegram/**").hasRole("CLIENT")
+                        // Suppression d'un client (appelé par customer-service avec le token de l'administrateur)
+                        .requestMatchers(HttpMethod.DELETE, "/credits/customers/{customerId}").hasRole("ADMIN")
                         // Conseiller (avant la règle générique /credits/{reference})
                         .requestMatchers(HttpMethod.GET, "/credits", "/credits/stats").hasRole("CONSEILLER")
                         .requestMatchers("/credits/events/**", "/credits/*/events", "/credits/*/decision").hasRole("CONSEILLER")
